@@ -17,7 +17,7 @@ export const phaseBAnchors = Object.freeze({
   sealBlob: "82c92e5f2a60f70781bd11fcc8a766d2b7bf0950",
   lockCommit: "76342cb5fc956cfe147a840cc68741860b214c7f",
   lockBlob: "e04531ef3f2e1984ff439ea00e4d49e95e4d4a98",
-  revealCommit: "8dcec7d0d932e42b866030d1fdd5de6893794943",
+  revealCommit: "6f2f91c857e2fd832bebe9ee23cde01945c33906",
   revealBlob: "6ea6ec4bfd70c8229700de816dfbf495018f9129",
   basePinsBlob: "690f3aa3c1724be689e7c33a9cc74e3e5597f5e8",
   c1Blob: "26fc10e9cee777a53ad490d50bf5356ec650e664",
