@@ -6,7 +6,7 @@ motion_id: motion-0248
 program_code: Q4M11Y26-P2
 program_id: jai-five-slot-compounded-reasoning-shadow-kernel-v0
 program_slug: jai-five-slot-compounded-reasoning-shadow-kernel-v0
-status: OPEN
+status: CLOSED_ACCEPTED
 evidence:
   - path: .nexus/amendments/corpus-v1/motion-0248/amendment-01-q4m11y26-p2-scoping-and-format-2.yaml
     source_commit: 3ac8e9b0974a85ac953c6cf6a9a86aef0e99c467
@@ -14,3 +14,12 @@ evidence:
   - path: docs/reference/q3m7y26-p1-f15-program-closeout-receipt-v0.md
     source_commit: 2a6fbfc7828e20c41fb4fcc8d0ff949b4f62aab8
     source_blob: c5d3dfd0d42c69c38c9b68da3073610d98521995
+  - path: docs/reference/q4m11y26-p2-c4-program-closeout-dossier-v0.md
+    source_commit: 06e3b56c83140736e5f4caaa7caa1bbb8e516add
+    source_blob: 77272622039fdc3423fe3921b855093a2ded9e85
+  - path: portal/src/lib/controlPlane/motionKernel/c3-phase-b-score-report-v1.json
+    source_commit: 6fd7a050d8f8d742450b62f1c13b754142c905e6
+    source_blob: d18de107d5edc1cc25d189f9a8409af2ae299aa7
+  - path: .nexus/ledger/corpus-v1/motion-0248/jai-five-slot-compounded-reasoning-shadow-kernel-v0/C4/control-thread/20261202T005834783Z-01M8T45BCZ1NMCJDPJ64KBPYPR.json
+    source_commit: 80c64affe18d1ee468281513239b85f0a46c410d
+    source_blob: 2cc1c7ecb3dad2f2b32726aeaa56c2bacd0a10a6
