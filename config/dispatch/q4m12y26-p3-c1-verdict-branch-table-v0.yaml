@@ -1,0 +1,63 @@
+# Pre-registered verdict branch table for lane C1. Frozen before Q4M11Y26-P2 C3/C4 results.
+# Changing any byte changes its SHA-256 and breaks the C1 exit criterion.
+branch_table_id: q4m12y26-p3-c1-verdict-branch-table-v0
+drafted_at_utc: '2026-12-01T02:09:17Z'
+drafted_before: Q4M11Y26-P2 C3 Phase B results and C4 adjudication
+authority_granted: false
+inputs:
+  p2_program_status:
+  - OPEN
+  - UNRESOLVED_HOLD
+  - CLOSED_ACCEPTED
+  - CLOSED_NO_GO
+  - CANCELLED
+  - FAILED
+  p2_c4_recommendation:
+  - GO
+  - DOWNGRADE
+  - HOLD
+  - KILL
+  p2_c3_threshold_flags:
+    T1_downgrade: <2 additional critical errors caught by five-slot vs two-seat OR >1.5x baseline founder minutes
+    T2_false_consensus: '>=3 adversarial false-consensus convergences'
+    T3_reconstruction: <13/15 independently cold-reconstructable packets
+  verdict_source: pinned dev-jai-nexus record (path, commit, blob) of the P2 C4 dossier plus the CONTROL_THREAD closeout decision
+rules_first_match:
+- id: R0
+  when: p2_program_status in [OPEN, UNRESOLVED_HOLD]
+  opening: BLOCKED (single active Program; motion-0248 downstream freeze)
+- id: R1
+  when: p2_program_status in [CLOSED_NO_GO, CANCELLED, FAILED]
+  opening: 'Variant B: BLOCKED (motion-0248 freeze). Variant A: only by explicit CONTROL_THREAD ruling; motion-0249 does not launder a motion-0248 freeze'
+- id: R2
+  when: recommendation == GO and status == CLOSED_ACCEPTED and not T3
+  review_station_mode: five-slot
+  detail: slots Proposal, Evidence, Challenge, Risk-Economics, Synthesis; slot-to-seat binding copied verbatim from P2:C1 intelligence_configuration at the pinned SHA; outputs are advisory evidence only
+- id: R3
+  when: recommendation == DOWNGRADE or T1
+  review_station_mode: two-seat
+  detail: single independent verifier from a family other than the builder's; three-seat evaluation needs separate authorization and is unreachable in this Program
+- id: R4
+  when: verified preregistered null/negative result closed CLOSED_ACCEPTED by CONTROL_THREAD
+  review_station_mode: two-seat
+- id: R5
+  when: recommendation == KILL
+  review_station_mode: two-seat
+  detail: 'five-slot code path unreachable from the dispatcher; Variant B: CONTROL_THREAD must rule that motion-0248 Program 3 prerequisites (reproducible traceable packet; required tests passed) still hold before opening'
+- id: R6
+  when: recommendation == HOLD
+  opening: BLOCKED until CONTROL_THREAD disposes of Q4M11Y26-P2
+overlays_always_applied:
+- id: O1
+  when: T2_false_consensus
+  effect: suspend role-collapsed configurations; if R2 matched, apply R3 instead, because five slots cannot be filled from three model families without role collapse
+- id: O2
+  when: T3_reconstruction
+  effect: 'P2 verification claim rejected; this Program may not cite P2 kernel results as evidence; force R3; Variant B: CONTROL_THREAD rules on the motion-0248 ''reproducible, traceable packet'' prerequisite'
+fail_safe: missing, unknown, unpinned or ambiguous verdict -> two-seat; never five-slot
+invariants:
+- CONTROL_THREAD gate station present in every branch (signed 005/007)
+- builder and review-station model families differ in every branch
+- layer_2_spend_usd == 0 in every branch
+- three-seat reasoning configuration unreachable
+- station topology identical across C2 arms
