@@ -651,7 +651,7 @@ test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async 
 
   const w1 = event(1000, "A1", "007");
   write(ledgerEventPath(w1), w1);
-  commit("W1 unsigned A1 acceptance");
+  const beforeEnrollment = commit("W1 unsigned A1 acceptance");
   await t.test("W1 passes without keys", () => validate(root, opening));
   await scenario("MA15 pre-enrollment fingerprint claims require allowed_signers",
     { [registryFile]: writerRegistry(signer.fingerprint) }, /Registry fingerprints require allowed_signers enrollment/);
@@ -809,6 +809,44 @@ test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async 
   await scenario("W2 rejects unsigned scoped receipts", { [fileOf(unsigned)]: unsigned }, /requires human_attestation/);
   const signed = signer.sign(unsigned);
   await scenario("W2 accepts a signed scoped receipt", { [ledgerEventPath(signed)]: signed });
+
+  async function withAnchoredComparisonBase(backdatedReceipt, verify) {
+    const anchorFile = ledgerEventPath(anchor);
+    const backdatedFile = ledgerEventPath(backdatedReceipt);
+    try {
+      // The two histories enroll the same key and receipt bytes independently.
+      // The side commits them together with the anchor and its mirror.
+      git("checkout", "--quiet", "--detach", beforeEnrollment);
+      write(signerFile, signer.allowed);
+      write(registryFile, writerRegistry(signer.fingerprint));
+      write(ledgerEventPath(registration), registration);
+      write(anchorFile, anchor);
+      write(mirrorFile, anchorMirror);
+      const side = commit("side branch atomically enrolls and anchors A2");
+      assert.equal(git("ls-tree", "--name-only", side, "--", backdatedFile), "");
+
+      git("checkout", "--quiet", "--detach", enrolled);
+      write(backdatedFile, backdatedReceipt);
+      const firstParent = commit("first parent adds the pre-anchor timestamp receipt");
+      assert.equal(git("ls-tree", "--name-only", firstParent, "--", anchorFile), "");
+      git("merge", "--quiet", "--no-ff", "--no-edit", side);
+      assert.equal(git("show", "-s", "--format=%P", "HEAD"), firstParent + " " + side);
+      await verify(side);
+    } finally {
+      git("checkout", "--quiet", "--detach", anchored);
+    }
+  }
+
+  await t.test("SI2-f rejects a backdated unsigned receipt absent from the anchored second-parent base", async () => {
+    await withAnchoredComparisonBase(backdated, async side => {
+      // The first-parent check alone accepts this history. The chosen base must reject it.
+      await validate(root, opening);
+      await assert.rejects(validate(root, side), /Unsigned W1 receipt is absent from the anchored comparison base/);
+    });
+  });
+  await t.test("SI2-g accepts a signed backdated receipt with the anchored second-parent base", async () => {
+    await withAnchoredComparisonBase(signer.sign(backdated), side => validate(root, side));
+  });
 
   function earlier(offset, effective, previous = anchor) {
     return signer.sign({ ...event(offset, "A2", "005", receiptHash(previous)),
