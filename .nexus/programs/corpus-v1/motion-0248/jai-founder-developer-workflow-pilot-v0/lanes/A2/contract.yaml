@@ -1,0 +1,20 @@
+# Q4M12Y26-P3:A2 | Canonical jai_handle 0.3.1-A1, JAI::PING v1.3 Bridge and Cross-Repo Writer Identity Registry
+# Execution requires a separate CONTROL_THREAD route.
+document_kind: lane_contract
+package_format: 2
+corpus_id: corpus-v1
+motion_id: motion-0248
+program_code: Q4M12Y26-P3
+program_id: jai-founder-developer-workflow-pilot-v0
+program_slug: jai-founder-developer-workflow-pilot-v0
+lane_coordinate: A2
+write_repo: jai-nexus/dev-jai-nexus
+depends_on: [A1]
+evidence:
+  - path: docs/reference/q4m12y26-p3-program-scoping-decision-v0.md
+    source_commit: 0b251eee2e67b156cf2dcddf14e5dd86db573b0c
+    source_blob: 8ee24afe1e824cacfc716b6d8e736138135b6ead
+writers:
+  builder: ChatGPT / Codex
+  verifier: Claude
+  control-thread: Jerry Ingram

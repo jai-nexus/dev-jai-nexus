@@ -1,0 +1,32 @@
+# Proposed main-state record. Effective only upon verified CONTROL_THREAD merge acceptance.
+# Rolling-wave Opening: binds Batch A only (Format 2.0). Later batches: instantiate_p3.py bind-batch.
+document_kind: program
+package_format: 2
+corpus_id: corpus-v1
+motion_id: motion-0248
+program_code: Q4M12Y26-P3
+program_id: jai-founder-developer-workflow-pilot-v0
+program_slug: jai-founder-developer-workflow-pilot-v0
+status: OPEN
+evidence:
+  - path: docs/reference/q4m12y26-p3-program-scoping-decision-v0.md
+    source_commit: 0b251eee2e67b156cf2dcddf14e5dd86db573b0c
+    source_blob: 8ee24afe1e824cacfc716b6d8e736138135b6ead
+  - path: docs/reference/q4m12y26-p3-main-state-receipt-v0.md
+    source_commit: 0b251eee2e67b156cf2dcddf14e5dd86db573b0c
+    source_blob: afbdb9fb2f6d4c9c3946ef8869a3ef15d8f9bf18
+  - path: config/dispatch/q4m12y26-p3-c1-verdict-branch-table-v0.yaml
+    source_commit: 0b251eee2e67b156cf2dcddf14e5dd86db573b0c
+    source_blob: 49d59779d1d3edb1274b7033462ca851b5fa481f
+  - path: .nexus/programs/corpus-v1/motion-0248/jai-five-slot-compounded-reasoning-shadow-kernel-v0/program.yaml
+    source_commit: fa0cee1e1a7b165c3d4968ab03ebca071074177a
+    source_blob: 9fd58165c2de7101f7ade6242358736748b9e201
+  - path: docs/reference/q4m11y26-p2-c4-program-closeout-dossier-v0.md
+    source_commit: 06e3b56c83140736e5f4caaa7caa1bbb8e516add
+    source_blob: 77272622039fdc3423fe3921b855093a2ded9e85
+  - path: portal/src/lib/controlPlane/motionKernel/c3-phase-b-score-report-v1.json
+    source_commit: 6fd7a050d8f8d742450b62f1c13b754142c905e6
+    source_blob: d18de107d5edc1cc25d189f9a8409af2ae299aa7
+  - path: .nexus/ledger/corpus-v1/motion-0248/jai-five-slot-compounded-reasoning-shadow-kernel-v0/C4/control-thread/20261202T005834783Z-01M8T45BCZ1NMCJDPJ64KBPYPR.json
+    source_commit: 80c64affe18d1ee468281513239b85f0a46c410d
+    source_blob: 2cc1c7ecb3dad2f2b32726aeaa56c2bacd0a10a6
