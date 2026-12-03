@@ -528,6 +528,13 @@ test("P3 Format 2.1 governance, receipt semantics and supersession", async t => 
   await t.test("lineage covers an unexecuted lane and permits a pre-existing dependent", async () => {
     await validate(root, established);
   });
+  const tamperedLineage = { ...lineage, reason: "Tampered after signing" };
+  await rejects("MA5 lineage payload must match its attested hash", lineagePath, tamperedLineage,
+    /Attestation signer or payload hash mismatch/, established);
+  const { human_attestation: originalProof, ...tamperedPayload } = tamperedLineage;
+  await rejects("MA5 changing the declared hash cannot repair a tampered lineage signature", lineagePath, {
+    ...tamperedPayload, human_attestation: { ...originalProof, attested_payload_hash: receiptHash(tamperedPayload) },
+  }, /Invalid SSH attestation/, established);
   await rejects("reject unknown lineage property", lineagePath, { ...lineage, unknown: true }, /additional properties/, established);
   await rejects("reject batched predecessor", batchPath, batches(["A1", "A2"]), /batch membership or lineage/, established);
   await rejects("reject missing or unbatched lineage successor", lineagePath, { ...lineage, successor_lane: "A3" },
@@ -552,6 +559,7 @@ test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async 
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const signer = testSigner(t);
   const other = testSigner(t);
+  const third = testSigner(t);
   function git(...args) {
     return execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + path.join(root, "no-hooks"),
       "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
@@ -645,6 +653,21 @@ test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async 
   write(ledgerEventPath(w1), w1);
   commit("W1 unsigned A1 acceptance");
   await t.test("W1 passes without keys", () => validate(root, opening));
+  await scenario("MA15 pre-enrollment fingerprint claims require allowed_signers",
+    { [registryFile]: writerRegistry(signer.fingerprint) }, /Registry fingerprints require allowed_signers enrollment/);
+  const a3 = { ...identity, document_kind: "lane_contract", lane_coordinate: "A3",
+    write_repo: "jai-nexus/dev-jai-nexus", depends_on: [], evidence };
+  const withA3 = { ...identity, document_kind: "batches", batches: [{ batch_id: "A", lanes: ["A1", "A2", "A3"] }] };
+  for (const builder of ["Unregistered Builder", "Claude"]) {
+    await scenario("MA26 contract rejects a builder without the registered role: " + builder, {
+      [contractPath("A3")]: { ...a3, writers: { ...writers, builder } }, [dir + "/batches.yaml"]: withA3,
+    }, /Unregistered writer principal or role/);
+  }
+  const wrongFamily = { ...event(1500, "A2", "005"), writer_role: "builder", principal_id: writers.builder,
+    receipt_class: "B9-CLASS-004 / DELIVERY_RECEIPT", actor_id: "JAI::DEV::BUILDER::CLAUDE:HIGH::2026:12:03:01::OPEN" };
+  await scenario("MA25 full validation rejects a receipt with an actor from the wrong model family",
+    { [fileOf(wrongFamily)]: wrongFamily }, /registered writer seat and model family/);
+
   const voluntary = signer.sign(event(2000, "A2", "005"));
   await scenario("D-X1 a voluntary signature with no key store fails closed", { [fileOf(voluntary)]: voluntary },
     /Attestation requires allowed_signers/);
@@ -688,12 +711,94 @@ test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async 
   await scenario("registry rejects a missing enrolled signer fingerprint",
     { [registryFile]: writerRegistry() }, /Registry signer fingerprints must match/);
 
+  const changedSigners = signer.allowed + "# different bytes\n";
+  const wrongDigest = signer.sign({ ...event(3500, "A2", "005", receiptHash(registration)),
+    allowed_signers_sha256: sha256(signer.allowed) });
+  await scenario("MA16 signed 005 must name the exact SHA-256 of allowed_signers",
+    { [signerFile]: changedSigners, [fileOf(wrongDigest)]: wrongDigest }, /allowed_signers hash needs a signed control-thread key-registration 005/);
+
+  function rotation(newSigner) {
+    const allowed = signer.allowed + newSigner.allowed;
+    const digest = sha256(allowed);
+    const authorization = signer.sign({ ...event(4000, "A2", "005", receiptHash(registration)), allowed_signers_sha256: digest });
+    const selfRegistration = newSigner.sign({ ...event(4500, "A2", "005", receiptHash(authorization)), allowed_signers_sha256: digest });
+    return { allowed, digest, authorization, selfRegistration };
+  }
+  const secondKey = rotation(other);
+  const selfOnly = other.sign({ ...event(4500, "A2", "005", receiptHash(registration)), allowed_signers_sha256: secondKey.digest });
+  await scenario("MA13 a newly added key cannot authorize its own rotation",
+    { [signerFile]: secondKey.allowed, [registryFile]: writerRegistry(signer.fingerprint, other.fingerprint),
+      [fileOf(selfOnly)]: selfOnly }, /signature from the preceding signer set/);
+  await t.test("MA24 old-key authorization plus new-key self-registration validates in a rotation commit", async () => {
+    write(signerFile, secondKey.allowed);
+    write(registryFile, writerRegistry(signer.fingerprint, other.fingerprint));
+    write(ledgerEventPath(secondKey.authorization), secondKey.authorization);
+    write(ledgerEventPath(secondKey.selfRegistration), secondKey.selfRegistration);
+    commit("authorized two-signature rotation");
+    try { await validate(root, opening); }
+    finally { git("checkout", "--quiet", "--detach", enrolled); }
+  });
+
+  const thirdKey = rotation(third);
+  await t.test("MA7 reject a real K3 signature claiming the enrolled K1 fingerprint", async () => {
+    write(signerFile, thirdKey.allowed);
+    write(registryFile, writerRegistry(signer.fingerprint, third.fingerprint));
+    write(ledgerEventPath(thirdKey.authorization), thirdKey.authorization);
+    write(ledgerEventPath(thirdKey.selfRegistration), thirdKey.selfRegistration);
+    const twoKeys = commit("independently enroll K3 alongside K1");
+    try {
+      const genuine = third.sign(event(5000, "A2", "011", receiptHash(thirdKey.selfRegistration)));
+      const wrongFingerprint = { ...genuine, human_attestation: {
+        ...genuine.human_attestation, signer_key_fingerprint: signer.fingerprint,
+      } };
+      const file = fileOf(genuine);
+      write(file, genuine);
+      try {
+        await validate(root, twoKeys);
+        write(file, wrongFingerprint);
+        await assert.rejects(validate(root, twoKeys), /Invalid SSH attestation/);
+      } finally {
+        fs.unlinkSync(absolute(file));
+      }
+    } finally {
+      git("checkout", "--quiet", "--detach", enrolled);
+    }
+  });
+
   const anchor = signer.sign(event(10000, "A2", "007", receiptHash(registration)));
   const anchorMirror = mirror(anchor);
   write(ledgerEventPath(anchor), anchor);
   write(mirrorFile, anchorMirror);
   const anchored = commit("A2 signed 007 and its mirror appear atomically");
   await t.test("D-P1 valid mirror derived from the A2 signed 007", () => validate(root, opening));
+  const duplicate = signer.sign(event(10050, "A2", "007", receiptHash(anchor)));
+  await scenario("MA22 reject a second signed A2 acceptance anchor", { [fileOf(duplicate)]: duplicate },
+    /A2 acceptance anchor requires a unique signed control-thread 007/);
+
+  const backdated = event(9000, "A1", "011", receiptHash(w1));
+  await t.test("W-back rejects a committed post-anchor receipt even with a W1 timestamp", async () => {
+    write(ledgerEventPath(backdated), backdated);
+    commit("backdate an unsigned receipt after the committed anchor");
+    try {
+      for (const comparison of [opening, anchored])
+        await assert.rejects(validate(root, comparison), /Unsigned governed receipt introduced at or after the committed A2 anchor/);
+    } finally {
+      git("checkout", "--quiet", "--detach", anchored);
+    }
+  });
+  await t.test("W-back applies at the anchor commit, preserving the uncommitted projection", async () => {
+    git("checkout", "--quiet", "--detach", enrolled);
+    write(ledgerEventPath(anchor), anchor);
+    write(mirrorFile, anchorMirror);
+    write(ledgerEventPath(backdated), backdated);
+    try {
+      await validate(root, opening);
+      commit("backdated receipt committed alongside the anchor");
+      await assert.rejects(validate(root, opening), /Unsigned governed receipt introduced at or after the committed A2 anchor/);
+    } finally {
+      git("checkout", "--quiet", "--detach", anchored);
+    }
+  });
   await scenario("D-N1 altered mirror value", { [mirrorFile]: { ...anchorMirror, effective_from_utc: stamp(9999) } }, /mirror mismatch/);
   await scenario("D-N1 extra commit pointer is forbidden", { [mirrorFile]: { ...anchorMirror, commit: opening } }, /mirror mismatch/);
   await scenario("D-N1 duplicate mirror keys are rejected", {
@@ -780,6 +885,27 @@ test("A2 tool capability and seat CLI cannot bypass verification or emit control
   });
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /ssh-keygen is required/);
+  // Launch a real broken stub via a child-only preload. This also works on Windows,
+  // where spawnSync cannot execute a shell-script shim as the ssh-keygen executable.
+  const stub = path.join(root, "broken-ssh-keygen.cjs");
+  const calls = path.join(root, "stub-calls");
+  const preload = path.join(root, "broken-tool-preload.cjs");
+  fs.writeFileSync(stub, 'require("node:fs").appendFileSync(process.argv[2], "called\\n"); process.exit(0);\n');
+  fs.writeFileSync(preload, [
+    'const child = require("node:child_process");',
+    'const launch = child.spawnSync;',
+    'child.spawnSync = (command, args, options) => command === "ssh-keygen"',
+    '  ? launch(process.execPath, [' + JSON.stringify(stub) + ', ' + JSON.stringify(calls) + '], options)',
+    '  : launch(command, args, options);',
+    'require("node:module").syncBuiltinESMExports();',
+  ].join("\n"));
+  const w1Head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  const broken = spawnSync(process.execPath, ["--require", preload, validator, "--base-sha", w1Head], {
+    cwd: repo, encoding: "utf8",
+  });
+  assert.equal(fs.readFileSync(calls, "utf8"), "called\ncalled\n");
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stderr, /ssh-keygen is required \(OpenSSH >= 8\.2\)/);
   const implementation = fs.readFileSync(validator, "utf8");
   assert.doesNotMatch(implementation, /(?:skip|bypass|disable)[_-]?(?:ssh|attest)|--(?:no|skip)-(?:ssh|attest)/i);
   const denied = spawnSync(process.execPath, [cli, "append", "unused", "unused", baseline, baseline,

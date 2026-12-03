@@ -529,7 +529,7 @@ function snapshotRows(root, rev, paths) {
   }));
 }
 
-function verifyAttestationHistory(root, events, lineages, registry) {
+function verifyAttestationHistory(root, events, lineages, registry, comparison) {
   const material = [ALLOWED_SIGNERS, ATTESTATION_MIRROR, REGISTRY];
   const identityPaths = [ALLOWED_SIGNERS, ATTESTATION_MIRROR];
   const records = new Map([...events.filter(usesFormat21), ...lineages.values()].map(doc =>
@@ -545,12 +545,14 @@ function verifyAttestationHistory(root, events, lineages, registry) {
     return null;
   }
 
-  const watched = [...material, LEDGER + P3_IDENTITY_PATH, PROGRAMS + P3_IDENTITY_PATH + "/lanes"];
+  const ledgerPath = LEDGER + P3_IDENTITY_PATH;
+  const watched = [...material, ledgerPath, PROGRAMS + P3_IDENTITY_PATH + "/lanes"];
   const history = git(root, "log", "--first-parent", "--full-history", "--reverse", "--format=%H", "HEAD", "--", ...watched)
     .trim().split("\n").filter(Boolean);
   const finalBlobs = new Map([...records.keys()].map(file => [file, git(root, "hash-object", "--", file).trim()]));
   const seen = new Set(), enrolled = new Set();
   let keys = new Map(), digest = null, anchor = null, lastMove = null, fallback = null, unsignedThrough = null;
+  let committedAnchor = false;
   const blobs = new Map();
   const readBlob = oid => {
     if (!oid) return null;
@@ -558,7 +560,7 @@ function verifyAttestationHistory(root, events, lineages, registry) {
     return blobs.get(oid);
   };
 
-  function verifySnapshot(files, keysText, mirrorText, registryEntries) {
+  function verifySnapshot(files, keysText, mirrorText, registryEntries, committed) {
     const newItems = [];
     const filesNow = new Set(files);
     for (const file of seen) requireThat(filesNow.has(file), "Attestation history removed a ledger or lineage record: " + file);
@@ -587,6 +589,7 @@ function verifyAttestationHistory(root, events, lineages, registry) {
       if (doc.lane_coordinate === "A2" && doc.writer_role === "control-thread" && classOf(doc) === "007" && doc.lane_status === "ACCEPTED") {
         requireThat(doc.human_attestation && !fallback, "A2 acceptance anchor requires a unique signed control-thread 007");
         fallback = mirrorFor(item, "A2_007", doc.timestamp);
+        committedAnchor = committed;
       }
     }
 
@@ -622,8 +625,11 @@ function verifyAttestationHistory(root, events, lineages, registry) {
     else requireThat(anchor && canonicalJson(parseIdentityJson(mirrorText, ATTESTATION_MIRROR)) === canonicalJson(anchor), "Attestation-effective mirror mismatch");
     for (const { file, doc } of newItems) {
       assertAttestationScope(doc, anchor?.effective_from_utc ?? null);
-      if (governedControl(doc) && !doc.human_attestation && (!unsignedThrough || doc.timestamp > unsignedThrough))
-        unsignedThrough = doc.timestamp;
+      if (governedControl(doc) && !doc.human_attestation) {
+        // New files in this snapshot were absent from the preceding committed snapshot.
+        requireThat(!committedAnchor, "Unsigned governed receipt introduced at or after the committed A2 anchor: " + file);
+        if (!unsignedThrough || doc.timestamp > unsignedThrough) unsignedThrough = doc.timestamp;
+      }
       seen.add(file);
     }
   }
@@ -634,9 +640,18 @@ function verifyAttestationHistory(root, events, lineages, registry) {
     for (const file of files) requireThat(finalBlobs.get(file) === rows.get(file),
       "Attestation history changed a ledger or lineage record: " + file);
     const [historicKeys, historicMirror, historicRegistry] = material.map(file => readBlob(rows.get(file)));
-    verifySnapshot(files, historicKeys, historicMirror, historicRegistry === null ? null : decodeRegistry(historicRegistry));
+    verifySnapshot(files, historicKeys, historicMirror, historicRegistry === null ? null : decodeRegistry(historicRegistry), true);
   }
-  verifySnapshot([...records.keys()], current[0], current[1], registry);
+  verifySnapshot([...records.keys()], current[0], current[1], registry, false);
+  if (committedAnchor) {
+    const baseRows = snapshotRows(root, comparison, [ledgerPath]);
+    if (baseRows.has(fallback.governing_receipt.stream_path)) {
+      for (const [file, doc] of records) {
+        if (governedControl(doc) && !doc.human_attestation)
+          requireThat(baseRows.get(file) === finalBlobs.get(file), "Unsigned W1 receipt is absent from the anchored comparison base: " + file);
+      }
+    }
+  }
   return anchor?.effective_from_utc ?? null;
 }
 
@@ -850,7 +865,7 @@ export async function validate(root = ROOT, base) {
   checkDag(contracts);
   const events = docs.filter(doc => doc.document_kind === "ledger_event");
   checkLaneLineage(root, contracts, batchedLanes, lineages, estimates, events);
-  const effectiveFromUtc = verifyAttestationHistory(root, events, lineages, registry);
+  const effectiveFromUtc = verifyAttestationHistory(root, events, lineages, registry, comparison);
   checkEvents(root, events, contracts, effectiveFromUtc, registry);
   return { comparison, documents: docs.length, historical: historical.size };
 }
