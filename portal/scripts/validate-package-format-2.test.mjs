@@ -717,24 +717,23 @@ test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async 
   await scenario("MA16 signed 005 must name the exact SHA-256 of allowed_signers",
     { [signerFile]: changedSigners, [fileOf(wrongDigest)]: wrongDigest }, /allowed_signers hash needs a signed control-thread key-registration 005/);
 
-  function rotation(newSigner) {
-    const allowed = signer.allowed + newSigner.allowed;
+  function rotation(newSigner, allowed = signer.allowed + newSigner.allowed) {
     const digest = sha256(allowed);
     const authorization = signer.sign({ ...event(4000, "A2", "005", receiptHash(registration)), allowed_signers_sha256: digest });
     const selfRegistration = newSigner.sign({ ...event(4500, "A2", "005", receiptHash(authorization)), allowed_signers_sha256: digest });
     return { allowed, digest, authorization, selfRegistration };
   }
-  const secondKey = rotation(other);
+  const secondKey = rotation(other, other.allowed);
   const selfOnly = other.sign({ ...event(4500, "A2", "005", receiptHash(registration)), allowed_signers_sha256: secondKey.digest });
   await scenario("MA13 a newly added key cannot authorize its own rotation",
-    { [signerFile]: secondKey.allowed, [registryFile]: writerRegistry(signer.fingerprint, other.fingerprint),
+    { [signerFile]: secondKey.allowed, [registryFile]: writerRegistry(other.fingerprint),
       [fileOf(selfOnly)]: selfOnly }, /signature from the preceding signer set/);
   await t.test("MA24 old-key authorization plus new-key self-registration validates in a rotation commit", async () => {
     write(signerFile, secondKey.allowed);
-    write(registryFile, writerRegistry(signer.fingerprint, other.fingerprint));
+    write(registryFile, writerRegistry(other.fingerprint));
     write(ledgerEventPath(secondKey.authorization), secondKey.authorization);
     write(ledgerEventPath(secondKey.selfRegistration), secondKey.selfRegistration);
-    commit("authorized two-signature rotation");
+    commit("authorized two-signature rotation that removes K1");
     try { await validate(root, opening); }
     finally { git("checkout", "--quiet", "--detach", enrolled); }
   });
