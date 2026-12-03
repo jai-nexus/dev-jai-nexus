@@ -1,0 +1,226 @@
+{
+  "document": "chamber-a-7of7-seal-manifest-v0",
+  "recorded_at_utc": "2026-12-02T04:12:14Z",
+  "recorded_by": "JAI::COUNCIL::ARCHITECT:SUPPORT (Claude), read-only recon",
+  "repo": "jai-nexus/jai-exploration",
+  "tag": "chamber-a-7of7-seal",
+  "tag_object": "1cd30c5fef54957c8b2c42e6de3c2402f68d4f24",
+  "commit": "80999b4a697ecfcfed517b89cb49ef4dd0e9550e",
+  "tree": "469da647c885ba6545cf221f22964c4100ae03a5",
+  "tagger": "JerryIngram, 2026-11-30, 'Chamber A 7-of-7 Golden Baseline (Tracks 1-7 unpacked from Q4-26 cold vault)'",
+  "seal_record": "chambers/chamber-a/golden-tip/track7-builder-7of7-seal/FLEET_SCORECARD.json: 7_OF_7_SYNTHETIC_REFERENCE, CHAMBER_VERIFIED_WITH_INTEGRATION_GATES, authority_effect NONE, acceptance_claimed false; council D1-D11 PROPOSED_ONLY",
+  "recovery_head": "0507ec12762288ef30b14f5e6d3b26b5c7163e9b",
+  "recovery_commit": "chore(quarantine): ingest recovered mobile bundles 0011-0015 and early audits (2026-12-01)",
+  "tracked_files": {
+    "seal": 697,
+    "head": 764,
+    "added": 67
+  },
+  "checksum_audit": {
+    "JAI_PING_0011_COMPLETE_BUNDLE": "15/15 OK",
+    "PING_0012_VERIFIER_BUNDLE": "30/30 OK",
+    "PING_0015_VERIFIER_KAC_BUNDLE": "11/11 OK",
+    "PING_0014_BUILDER_CROSS_VERIFICATION": "NO SHA256SUMS (unverified)",
+    "golden-tip/tracks1-6-fleet-final": "60/60 OK",
+    "golden-tip/track7-namespace-mailbox-v0.1.3": "48/48 OK",
+    "golden-tip/track7-builder-7of7-seal": "20/20 OK",
+    "golden-tip/tracks1-6-builder-seal": "14/14 OK",
+    "golden-tip/track4-corpus-v0.3": "58/58 OK",
+    "MASTER_SHA256SUMS.txt (root)": "same blob as tracks1-6-fleet-final/SHA256SUMS.txt; paths relative to that folder (60/60 there; 60 unreadable from root)"
+  },
+  "artifacts": [
+    {
+      "artifact": "jai_mailbox",
+      "path": "chambers/chamber-a/golden-tip/track7-namespace-mailbox-v0.1.3/track7/jai_mailbox.py",
+      "declared_version": "jai_mailbox/0.1.3",
+      "git_blob": "61a0fa96581fc5f7db6dc49a8a0a8cda6be7c4fe",
+      "sha256": "593033a54ac25a318e0bbe630163f84bf6c77104902403eefbdb8d3ed42be7d7",
+      "bytes": 23197,
+      "epistemic_status": "T7: 48/48 tests, 59/59 mutants; CHAMBER_VERIFIED_WITH_INTEGRATION_GATES",
+      "p3_disposition": "B1 GRADUATE"
+    },
+    {
+      "artifact": "jai_mailbox schema",
+      "path": "chambers/chamber-a/golden-tip/track7-namespace-mailbox-v0.1.3/track7/jai_mailbox_v0_1.schema.json",
+      "declared_version": "urn:jai:mailbox:v0.1",
+      "git_blob": "5da2fa1ac6b58651dc93e947d95f33ac12a3c654",
+      "sha256": "2684d56817a8fa766f07a187dd0695b761c5d561ab7a4a5e4cf5c8aa53f50180",
+      "bytes": 4197,
+      "epistemic_status": "T7 (as above)",
+      "p3_disposition": "B1 GRADUATE"
+    },
+    {
+      "artifact": "jai_handle",
+      "path": "chambers/chamber-a/golden-tip/track7-namespace-mailbox-v0.1.3/track7/jai_handle.py",
+      "declared_version": "jai_handle/0.3.1-A1",
+      "git_blob": "68910131f53f3d44684a404dc13113e6583f6c35",
+      "sha256": "c988be3b5214bcceca87c2f1a99a35b9939ceae06a87ba3f5a739ed5f7735507",
+      "bytes": 14036,
+      "epistemic_status": "T7 (as above); byte-identical since v0.1.1",
+      "p3_disposition": "A2 GRADUATE"
+    },
+    {
+      "artifact": "jai_handle schema",
+      "path": "chambers/chamber-a/golden-tip/track7-namespace-mailbox-v0.1.3/track7/jai_handle_v0_3.schema.json",
+      "declared_version": "urn:jai:handle:v0.3-a1",
+      "git_blob": "bf6545898baeb782909a5402e3d40626dcff10b7",
+      "sha256": "89c2a3e117de7178f07a2dd59e2820deb40ee8a2153399b620fcc666a74e057e",
+      "bytes": 4220,
+      "epistemic_status": "T7 (as above)",
+      "p3_disposition": "A2 GRADUATE"
+    },
+    {
+      "artifact": "JAI namespace spec",
+      "path": "chambers/chamber-a/golden-tip/track7-namespace-mailbox-v0.1.3/docs/JAI_NAMESPACE_DRAFT_v0_3.md",
+      "declared_version": "Exploration Draft v0.3",
+      "git_blob": "8aed4822e5f00e5819d86be9be853513ac529aee",
+      "sha256": "90fef7b2384f416af0c08d8a7103daabeceb32f34dc729fc4380172bc297d77e",
+      "bytes": 24900,
+      "epistemic_status": "Exploration draft",
+      "p3_disposition": "A2 REFERENCE"
+    },
+    {
+      "artifact": "ping_lint",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track3/ping_lint.py",
+      "declared_version": "none in file (cites seat registry version)",
+      "git_blob": "c7989fa442db1bbb128af832e9ecbd3bfca14a35",
+      "sha256": "14bcc43e373e61e66ec050ac712cc333a8d51018b5594c93aefae802f07048ef",
+      "bytes": 4010,
+      "epistemic_status": "T3 synthetic pass; open: L4 default-digest trap, L5 WARN-only, actor `$` newline hole",
+      "p3_disposition": "A2 GRADUATE (rules as tests)"
+    },
+    {
+      "artifact": "jai_ping schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track3/jai_ping_v1_3.schema.json",
+      "declared_version": "urn:jai:ping:v1.3",
+      "git_blob": "4fdcd9e5da3daa0792fc38ad7dc1e0487b4223da",
+      "sha256": "58d3cc0d2e67511d49b66d9bbdf852feb26c0f2b557bbf22463d7a2ea40905d2",
+      "bytes": 10417,
+      "epistemic_status": "T3 synthetic pass",
+      "p3_disposition": "A2 GRADUATE (bridge)"
+    },
+    {
+      "artifact": "kac_evaluator",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/kac/kac_evaluator.py",
+      "declared_version": "kac-evaluator-0.3.0 (urn:jai:kac:v0.3)",
+      "git_blob": "ab7b371c85934e75fb939d43b801e9fa631925c7",
+      "sha256": "9af1eaa363ac617b50267c0371a3116865e02a513166541d906daf357c7d111b",
+      "bytes": 27698,
+      "epistemic_status": "T1 synthetic pass (133/133 fleet suite, PING_0027)",
+      "p3_disposition": "B2 GRADUATE (confirm fit at A1)"
+    },
+    {
+      "artifact": "kac schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/kac/kac_v0_3.schema.json",
+      "declared_version": "urn:jai:kac:v0.3",
+      "git_blob": "ef007b5b03f4698261a5be0ceb2366be8b9d6e19",
+      "sha256": "0c79f8361917e35d8f73ca33bd09e4bed07e24484e0173938a81fde6f80fd2f4",
+      "bytes": 17349,
+      "epistemic_status": "T1",
+      "p3_disposition": "B2 GRADUATE (confirm fit at A1)"
+    },
+    {
+      "artifact": "surface reconciliation schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/kac/surface_reconciliation_v0_2.schema.json",
+      "declared_version": "urn:jai:surface-reconciliation:v0.2",
+      "git_blob": "31d7c8072ba02558b89e051b0c047897635c9040",
+      "sha256": "3269b04c132df55a9b5af33b735d15f897c2e96364996323f401fdb871f3ebe0",
+      "bytes": 6453,
+      "epistemic_status": "T1",
+      "p3_disposition": "DORMANT_PRESERVED"
+    },
+    {
+      "artifact": "workspace_state_reducer",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track2/workspace_state_reducer.py",
+      "declared_version": "v0.3.1 (JAI::WORKSPACE_EVENT:0.3)",
+      "git_blob": "3d1cd31f75d8f25d289475ad9e5abce39c0dec6f",
+      "sha256": "742ab7c8be0833505aa4d27eb41ecc377d08f7b0941460c0f5258758c140d7ab",
+      "bytes": 29890,
+      "epistemic_status": "T2 synthetic pass; Python mirror only (7 mirror mutants)",
+      "p3_disposition": "B1 GRADUATE (spool state projection)"
+    },
+    {
+      "artifact": "workspace event schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track2/workspace_event_v0_3.schema.json",
+      "declared_version": "urn:jai:workspace:event:v0.3",
+      "git_blob": "b552203f1a7812ad9a8c00ffd4a5d023a7f7ee99",
+      "sha256": "d98bf79a5ad54e5d209e1d8bfcf2704f4689d8955a9f151ec980e1edc8702d73",
+      "bytes": 12251,
+      "epistemic_status": "T2",
+      "p3_disposition": "B1 GRADUATE"
+    },
+    {
+      "artifact": "shadow_graph_engine",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track5/shadow_graph_engine.py",
+      "declared_version": "v0.2.1 (docstring)",
+      "git_blob": "069321ba56f5813c514e814b80ce388c9149df8c",
+      "sha256": "9f8d8235664a763ee590ca4611c43c81b2cf34bcb804a0ada3ba5b44eaece658",
+      "bytes": 14946,
+      "epistemic_status": "T5 synthetic pass after V25-T5-HARNESS-01 fix (17 mutants)",
+      "p3_disposition": "C3 GRADUATE"
+    },
+    {
+      "artifact": "shadow graph schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track5/shadow_graph_v0_2.schema.json",
+      "declared_version": "urn:jai:shadow-graph:v0.2",
+      "git_blob": "b322f32cecb8b786d5ca1d865084a560aa0ff724",
+      "sha256": "2eb003d7b88271f8530132befc5ac3f546e77d36e225ac4d58ab7a635f562c55",
+      "bytes": 7065,
+      "epistemic_status": "T5",
+      "p3_disposition": "C3 GRADUATE"
+    },
+    {
+      "artifact": "council_output_gate",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track6/council_output_gate.py",
+      "declared_version": "council_output_gate/0.2",
+      "git_blob": "ddbef52b2fe2ee8c82d633070d24e549acaf12a2",
+      "sha256": "b4f435bf450956b3eabf4ef1e97d6a256261404b1a39e500ee8345b6fa5771ed",
+      "bytes": 19832,
+      "epistemic_status": "T6 synthetic pass (23 mutants); verified signoff + external legal review still assumed",
+      "p3_disposition": "DORMANT_PRESERVED"
+    },
+    {
+      "artifact": "council output schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track6/council_output_v0_2.schema.json",
+      "declared_version": "jai-council-output/v0.2",
+      "git_blob": "3b0550f463f131494fea729ead2e5831ebe7e0ed",
+      "sha256": "3f9752cf67b1604eb54987517f586f56223f26424f3b291275e482ba0a8a2ebe",
+      "bytes": 4288,
+      "epistemic_status": "T6",
+      "p3_disposition": "DORMANT_PRESERVED"
+    },
+    {
+      "artifact": "attorney signoff schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track6/attorney_signoff_v0_2.schema.json",
+      "declared_version": "jai-attorney-signoff/v0.2",
+      "git_blob": "1b1f217029c98a9e883389a231961a7ea1b3ee47",
+      "sha256": "5bbdd090ef70d7e6f633600d3472962596f697faeec0f2b554795e82aa1bbedb",
+      "bytes": 1577,
+      "epistemic_status": "T6",
+      "p3_disposition": "DORMANT_PRESERVED"
+    },
+    {
+      "artifact": "trusted counsel registry schema",
+      "path": "chambers/chamber-a/golden-tip/tracks1-6-fleet-final/track6/trusted_counsel_registry_v0_2.schema.json",
+      "declared_version": "urn:jai:trusted-counsel-registry:v0.2",
+      "git_blob": "c809ade96c42e1560214a2f07c70a9392905df5f",
+      "sha256": "18c2400bff334a3a47f555a0f3a20b1ef8d099a9f8686ed90ffcbc55937ffdbc",
+      "bytes": 789,
+      "epistemic_status": "T6",
+      "p3_disposition": "DORMANT_PRESERVED"
+    },
+    {
+      "artifact": "Track 4 hash-layers spec",
+      "path": "chambers/chamber-a/golden-tip/track4-corpus-v0.3/spec/TRACK4_HASH_LAYERS_v0_3.md",
+      "declared_version": "v0.3",
+      "git_blob": "77f9ee2019663420a6a1049ca90899c9b7189c35",
+      "sha256": "f5e4e520e6a77542194d9acb85baa604753d86b4b15a271819c95d88558641fb",
+      "bytes": 4674,
+      "epistemic_status": "T4 32/32 synthetic carried from PING_0020A; not re-run since",
+      "p3_disposition": "DORMANT_PRESERVED"
+    }
+  ],
+  "authority_effect": "NONE",
+  "usage": "LINEAGE_ONLY",
+  "format_2_evidence": false
+}

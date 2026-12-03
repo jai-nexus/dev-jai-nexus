@@ -6,12 +6,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { parseDocument } from "yaml";
+import { isScalar, parseDocument } from "yaml";
 import { HISTORICAL_TREE, verifyHistoricalMotions } from "./build-motion-snapshot.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BASELINE = "2a6fbfc7828e20c41fb4fcc8d0ff949b4f62aab8";
 const SCHEMA = ".nexus/context/package-format-2.schema.json";
+const SCHEMA_21 = ".nexus/context/package-format-2-1.schema.json";
+const kinds20 = ["corpus", "motion", "amendment", "program", "batches", "lane_contract", "lane_estimate", "ledger_event", "conjecture"];
+const kinds21 = [...kinds20, "lane_lineage"];
+const P3_SLUG = "jai-founder-developer-workflow-pilot-v0";
+const SCOPED_RECEIPTS = new Set(["005", "007", "011"]);
 const AMENDMENT_ID = "amendment-01-q4m11y26-p2-scoping-and-format-2";
 const AMENDMENT = ".nexus/amendments/corpus-v1/motion-0248/" + AMENDMENT_ID + ".yaml";
 const HEX_SHA = /^[a-f0-9]{40}$/;
@@ -55,7 +60,7 @@ function verifyHistory(root, suppliedBase) {
   const immutable = name => {
     if (name.startsWith(MOTIONS)) return historical.has(name.split("/")[2]);
     return name.startsWith(LEDGER) || name.startsWith(".nexus/amendments/") ||
-      (name.startsWith(PROGRAMS) && /\/lanes\/[^/]+\/(?:contract|estimate)\.yaml$/.test(name));
+      (name.startsWith(PROGRAMS) && /\/lanes\/[^/]+\/(?:contract|estimate|lineage)\.yaml$/.test(name));
   };
   function compare(...revisions) {
     const names = splitPaths(git(root, "diff", "--no-ext-diff", "--no-renames", "--diff-filter=CDMRTUXB",
@@ -74,11 +79,23 @@ function verifyHistory(root, suppliedBase) {
   return base;
 }
 
-function readRecord(root, name) {
+function readRecord(root, name, checkTokens = false) {
   const raw = fs.readFileSync(path.join(root, name), "utf8");
   if (name.endsWith(".json")) JSON.parse(raw);
   const doc = parseDocument(raw, { schema: "core", uniqueKeys: true, stringKeys: true });
   requireThat(!doc.errors.length && !doc.warnings.length, name + ": " + [...doc.errors, ...doc.warnings].join(", "));
+  if (checkTokens) {
+    const format = doc.get("package_format", true);
+    if (format !== undefined) {
+      requireThat(isScalar(format) && raw.slice(format.range[0], format.range[1]) === "2",
+        name + ': package_format must use the integer token 2');
+    }
+    const revision = doc.get("format_revision", true);
+    if (revision !== undefined) {
+      requireThat(isScalar(revision) && raw.slice(revision.range[0], revision.range[1]) === '"2.1"',
+        name + ': format_revision must use the quoted token "2.1"');
+    }
+  }
   return doc.toJS({ maxAliasCount: 0 });
 }
 
@@ -114,7 +131,7 @@ function discover(root, historical) {
   requireThat(!filesIn(root, ".nexus/pulses").length, "Pulse namespace is dormant");
   // Historical layouts stay readable. A new-format record cannot obtain an
   // exemption by declaring itself inside an old package or a context folder.
-  const known = new Set([...names, SCHEMA]);
+  const known = new Set([...names, SCHEMA, SCHEMA_21]);
   const candidates = new Set([
     ...splitPaths(git(root, "diff", "--diff-filter=ACMRT", "--name-only", "-z", BASELINE, "--", ".nexus")),
     ...splitPaths(git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".nexus")),
@@ -128,6 +145,11 @@ function discover(root, historical) {
     requireThat(record?.package_format !== 2 && !record?.document_kind, "Misplaced Package Format 2 document: " + name);
   }
   return names.sort(compareText);
+}
+
+function usesFormat21(doc) {
+  return doc?.corpus_id === "corpus-v1" && doc.motion_id === "motion-0248" &&
+    doc.program_code === "Q4M12Y26-P3" && doc.program_id === P3_SLUG && doc.program_slug === P3_SLUG;
 }
 
 function programKey(doc) {
@@ -146,6 +168,10 @@ function contractPath(doc) {
   return programDir(doc) + "/lanes/" + doc.lane_coordinate + "/contract.yaml";
 }
 
+function laneLineagePath(doc) {
+  return programDir(doc) + "/lanes/" + doc.lane_coordinate + "/lineage.yaml";
+}
+
 function canonicalPath(doc) {
   switch (doc.document_kind) {
     case "corpus": return ".nexus/corpus.yaml";
@@ -154,6 +180,7 @@ function canonicalPath(doc) {
     case "program": return programDir(doc) + "/program.yaml";
     case "batches": return programDir(doc) + "/batches.yaml";
     case "lane_contract": return contractPath(doc);
+    case "lane_lineage": return laneLineagePath(doc);
     case "lane_estimate": return programDir(doc) + "/lanes/" + doc.lane_coordinate + "/estimate.yaml";
     case "conjecture": return CONJECTURES + doc.conjecture_id + ".yaml";
     case "ledger_event": {
@@ -166,14 +193,37 @@ function canonicalPath(doc) {
 }
 
 // The writer must validate every identity before using it as a Git path.
-const ledgerSchema = JSON.parse(fs.readFileSync(path.join(ROOT, SCHEMA), "utf8"));
-const ledgerAjv = new Ajv2020({ strict: true, ownProperties: true });
-addFormats(ledgerAjv);
-ledgerAjv.addSchema(ledgerSchema);
-const checkLedgerEvent = ledgerAjv.getSchema(ledgerSchema.$id + "#/$defs/ledger_event");
+function loadSchemas(root) {
+  const ajv = new Ajv2020({ strict: true, ownProperties: true });
+  addFormats(ajv);
+  function load(file, version, kinds) {
+    const schema = readRecord(root, file);
+    const id = "urn:jai-nexus:package-format:2:" + version;
+    requireThat(schema?.$id === id && schema.oneOf?.length === kinds.length &&
+      kinds.every(kind => schema.oneOf.some(branch => branch.$ref === "#/$defs/" + kind) &&
+        schema.$defs?.[kind]?.additionalProperties === false && schema.$defs[kind].properties?.document_kind?.const === kind),
+      "Invalid Package Format 2 schema envelope or discriminator: " + file);
+    return { id, check: ajv.compile(schema) };
+  }
+  const v20 = load(SCHEMA, "v0", kinds20);
+  // Receipt consumers can replay a legacy checkout that predates the 2.1 file.
+  const v21 = fs.existsSync(path.join(root, SCHEMA_21)) ? load(SCHEMA_21, "v1", kinds21) : null;
+  return { ajv, v20, v21 };
+}
 
+function schemaFor(doc, { v20, v21 }) {
+  if (!usesFormat21(doc)) return v20;
+  requireThat(v21, "Missing Package Format 2.1 schema: " + SCHEMA_21);
+  return v21;
+}
+
+let ledgerSchemas;
 export function ledgerEventPath(event) {
-  requireThat(checkLedgerEvent(event), "Invalid ledger event: " + ledgerAjv.errorsText(checkLedgerEvent.errors));
+  const schemas = ledgerSchemas ??= loadSchemas(ROOT);
+  const { ajv } = schemas;
+  const schema = schemaFor(event, schemas);
+  const check = ajv.getSchema(schema.id + "#/$defs/ledger_event");
+  requireThat(check(event), "Invalid ledger event: " + ajv.errorsText(check.errors));
   return canonicalPath(event);
 }
 
@@ -199,7 +249,14 @@ function checkDag(contracts) {
 }
 
 function bindSource(root, source) {
-  requireThat(!source.path.toLowerCase().startsWith(CONJECTURES), "Chamber A cannot supply authoritative evidence: " + source.path);
+  const sourcePath = source.path.toLowerCase();
+  requireThat(!sourcePath.startsWith(CONJECTURES) &&
+    !sourcePath.startsWith("config/quarantine/") &&
+    !sourcePath.startsWith("chambers/chamber-a/") &&
+    !sourcePath.includes("chamber-a-7of7-seal") &&
+    !sourcePath.split("/").includes("jai-exploration") &&
+    sourcePath !== "docs/reference/q4m12y26-p3-a1-chamber-a-quarantine-manifest-v0.md",
+  "Chamber A cannot supply authoritative evidence: " + source.path);
   git(root, "merge-base", "--is-ancestor", source.source_commit, "HEAD");
   const entry = git(root, "ls-tree", "-z", source.source_commit, "--", source.path);
   requireThat(["100644", "100755"].some(mode => entry === mode + " blob " + source.source_blob + "\t" + source.path + "\0"),
@@ -245,7 +302,33 @@ const writerSeats = new Map([
   ["verifier", "JAI::DEV::VERIFIER"],
 ]);
 
+function assertWriterIsNotAddressOnly(identity, context) {
+  const seat = identity.trim().toUpperCase();
+  requireThat(seat !== "VERIFIER:AUDITOR" && seat !== "ARCHITECT:SUPPORT" &&
+    !seat.startsWith("JAI::COUNCIL::") && seat !== "JAI::AGENT::ATLAS" && !seat.startsWith("JAI::AGENT::ATLAS::"),
+  "Address-only seat cannot act as a writer or signer: " + context);
+}
+
+export function assertAttestationScope(event, effectiveFromUtc) {
+  if (!usesFormat21(event) || event.writer_role !== "control-thread" || effectiveFromUtc == null) return;
+  if (SCOPED_RECEIPTS.has(event.receipt_class.slice("B9-CLASS-".length, "B9-CLASS-".length + 3)) &&
+      Date.parse(event.timestamp) >= Date.parse(effectiveFromUtc)) {
+    requireThat(event.human_attestation, "Control-thread receipt requires human_attestation at or after the anchor");
+  }
+}
+
 export function assertWriterIdentity(event) {
+  if (usesFormat21(event)) {
+    assertWriterIsNotAddressOnly(event.principal_id, event.principal_id);
+    assertWriterIsNotAddressOnly(event.actor_id, event.actor_id);
+    if (event.human_attestation) {
+      const { human_attestation: attestation, ...payload } = event;
+      assertWriterIsNotAddressOnly(attestation.signer_principal, attestation.signer_principal);
+      requireThat(event.writer_role === "control-thread" && attestation.signer_principal === event.principal_id,
+        "Attestation signer must be the bound control-thread principal");
+      requireThat(attestation.attested_payload_hash === receiptHash(payload), "Attestation payload hash mismatch");
+    }
+  }
   if (event.writer_role === "control-thread") {
     requireThat(event.actor_id === event.principal_id && !event.actor_id.startsWith("JAI::"),
       "Expected exact human principal attribution");
@@ -265,7 +348,15 @@ function modelFamily(actorId) {
   return undefined;
 }
 
-function checkEvents(root, events, contracts) {
+function checkFounderClock(event, file) {
+  if (!event.founder_clock) return;
+  const { start, stop, excluded_idle_seconds } = event.founder_clock;
+  const activeMinutes = (Date.parse(stop) - Date.parse(start) - 1000 * excluded_idle_seconds) / 60000;
+  requireThat(event.founder_minutes_status === "MEASURED" && activeMinutes > 0 &&
+    Math.abs(activeMinutes - event.observed_founder_minutes) <= 0.000001, "Founder clock minutes mismatch: " + file);
+}
+
+function checkEvents(root, events, contracts, effectiveFromUtc) {
   const builderFamilies = new Map();
   for (const event of events) {
     if (event.writer_role !== "builder") continue;
@@ -276,6 +367,7 @@ function checkEvents(root, events, contracts) {
   }
   const previous = new Map();
   const ids = new Map();
+  const previousIds = new Map();
   const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   // Canonical path order is (lane, writer, UTC, ULID). Each writer appends
   // to its namespace inside the single ledger. The lane contract pins its principal.
@@ -304,8 +396,53 @@ function checkEvents(root, events, contracts) {
       git(root, "hash-object", "--", contractPath(lane)).trim() === event.contract_source.source_blob,
       "Event contract source mismatch: " + file);
     const stream = path.posix.dirname(file);
+    if (usesFormat21(event)) {
+      const previousId = previousIds.get(stream);
+      requireThat(!previousId || event.event_id > previousId, "Non-increasing ULID in stream: " + file);
+      previousIds.set(stream, event.event_id);
+      const contractTime = Number(git(root, "show", "-s", "--format=%ct", event.contract_source.source_commit).trim()) * 1000;
+      requireThat(Date.parse(event.timestamp) >= contractTime, "Receipt timestamp precedes contract commit: " + file);
+      checkFounderClock(event, file);
+      assertAttestationScope(event, effectiveFromUtc);
+    }
     requireThat(event.prev_ledger_entry_hash === (previous.get(stream) ?? null), "Broken ledger predecessor: " + file);
     previous.set(stream, receiptHash(event));
+  }
+}
+
+function checkLaneLineage(root, contracts, batches, lineages, estimates, events) {
+  const receiptLanes = new Set(events.map(event => laneKey(event)));
+  for (const [key, contract] of contracts) {
+    if (!usesFormat21(contract)) continue;
+    const batched = batches.has(key);
+    const lineage = lineages.get(key);
+    requireThat(batched !== Boolean(lineage), "Lane must have batch membership or lineage: " + key);
+    if (!lineage) continue;
+
+    const successor = laneKey(lineage, lineage.successor_lane);
+    const batchId = lane => lane.replace(/\d+$/, "");
+    requireThat(lineage.successor_lane !== lineage.lane_coordinate &&
+      batchId(lineage.successor_lane) === batchId(lineage.lane_coordinate) &&
+      batches.has(successor) && contracts.has(successor) && estimates.has(successor),
+    "Lineage successor must be a batched lane with a contract and estimate in the same batch: " + key);
+    requireThat(!receiptLanes.has(key), "Superseded lane has ledger receipts: " + key);
+    const source = lineage.predecessor_contract;
+    requireThat(source.path === contractPath(contract) &&
+      git(root, "hash-object", "--", source.path).trim() === source.source_blob, "Lineage predecessor contract mismatch: " + key);
+    bindSource(root, source);
+    bindSource(root, lineage.decision);
+    const signer = lineage.human_attestation.signer_principal;
+    assertWriterIsNotAddressOnly(signer, key);
+    requireThat(signer === contract.writers["control-thread"], "Lineage signer must be the bound control-thread principal: " + key);
+
+    const lineageIntroduced = git(root, "log", "-1", "--format=%H", "--diff-filter=A", "HEAD", "--", laneLineagePath(lineage)).trim();
+    for (const dependent of contracts.values()) {
+      if (programKey(dependent) !== programKey(lineage) || !dependent.depends_on.includes(lineage.lane_coordinate)) continue;
+      const dependentIntroduced = git(root, "log", "-1", "--format=%H", "--diff-filter=A", "HEAD", "--", contractPath(dependent)).trim();
+      requireThat(dependentIntroduced && dependentIntroduced !== lineageIntroduced &&
+        (!lineageIntroduced || git(root, "merge-base", dependentIntroduced, lineageIntroduced).trim() === dependentIntroduced),
+      "Dependent contract must predate lineage: " + contractPath(dependent));
+    }
   }
 }
 
@@ -325,22 +462,16 @@ function checkScoping(root, doc, sequence) {
 export async function validate(root = ROOT, base) {
   const comparison = verifyHistory(root, base);
   const historical = await verifyHistoricalMotions(root);
-  const ajv = new Ajv2020({ strict: true, ownProperties: true });
-  addFormats(ajv);
-  const schema = readRecord(root, SCHEMA);
-  const kinds = ["corpus", "motion", "amendment", "program", "batches", "lane_contract", "lane_estimate", "ledger_event", "conjecture"];
-  requireThat(schema.$id === "urn:jai-nexus:package-format:2:v0" && schema.oneOf?.length === kinds.length &&
-    kinds.every(kind => schema.oneOf.some(branch => branch.$ref === "#/$defs/" + kind) &&
-      schema.$defs?.[kind]?.additionalProperties === false && schema.$defs[kind].properties?.document_kind?.const === kind),
-    "Invalid Package Format 2 schema envelope or discriminator");
-  const check = ajv.compile(schema);
+  const schemas = loadSchemas(root);
+  const { ajv } = schemas;
   const docs = [];
   for (const name of discover(root, historical)) {
     requireThat(fs.lstatSync(path.join(root, name)).isFile(), "Invalid canonical file: " + name);
     requireThat(/\.(yaml|json)$/.test(name), "Unknown canonical document: " + name);
-    const doc = readRecord(root, name);
+    const doc = readRecord(root, name, true);
+    const { id, check } = schemaFor(doc, schemas);
     if (!check(doc)) {
-      const branch = ajv.getSchema(schema.$id + "#/$defs/" + doc?.document_kind);
+      const branch = ajv.getSchema(id + "#/$defs/" + doc?.document_kind);
       if (branch) branch(doc);
       throw new Error(name + ": " + ajv.errorsText(branch?.errors ?? check.errors, { separator: "\n" }));
     }
@@ -349,6 +480,7 @@ export async function validate(root = ROOT, base) {
   }
   const programs = new Map(), contracts = new Map(), ordinals = new Map(), amendments = new Map();
   const sequences = new Map();
+  const lineages = new Map(), estimates = new Set(), batchedLanes = new Set();
   for (const doc of docs) {
     if (doc.motion_id && !sequences.has(doc.motion_id)) {
       const motion = readRecord(root, MOTIONS + doc.motion_id + "/motion.yaml");
@@ -366,7 +498,14 @@ export async function validate(root = ROOT, base) {
       unique(programs, programKey(doc), doc);
       unique(ordinals, doc.motion_id + "/" + doc.program_code.split("-P")[1], doc);
     }
-    if (doc.document_kind === "lane_contract") unique(contracts, laneKey(doc), doc);
+    if (doc.document_kind === "lane_contract") {
+      if (usesFormat21(doc)) {
+        for (const writer of Object.values(doc.writers)) assertWriterIsNotAddressOnly(writer, laneKey(doc));
+      }
+      unique(contracts, laneKey(doc), doc);
+    }
+    if (doc.document_kind === "lane_lineage") unique(lineages, laneKey(doc), doc);
+    if (doc.document_kind === "lane_estimate") estimates.add(laneKey(doc));
     for (const source of doc.evidence ?? []) bindSource(root, source);
   }
   requireThat([...programs.values()].filter(p => p.status === "OPEN").length <= 1, "More than one active Program");
@@ -403,12 +542,16 @@ export async function validate(root = ROOT, base) {
           requireThat(lane.replace(/\d+$/, "") === batch.batch_id && !lanes.has(lane) && contracts.has(laneKey(doc, lane)),
             "Unbound or duplicate batch lane: " + lane);
           lanes.add(lane);
+          batchedLanes.add(laneKey(doc, lane));
         }
       }
     }
   }
   checkDag(contracts);
-  checkEvents(root, docs.filter(doc => doc.document_kind === "ledger_event"), contracts);
+  const events = docs.filter(doc => doc.document_kind === "ledger_event");
+  checkLaneLineage(root, contracts, batchedLanes, lineages, estimates, events);
+  // A1 starts in W1. A2 supplies the derived UTC anchor from verified receipts.
+  checkEvents(root, events, contracts, null);
   return { comparison, documents: docs.length, historical: historical.size };
 }
 
