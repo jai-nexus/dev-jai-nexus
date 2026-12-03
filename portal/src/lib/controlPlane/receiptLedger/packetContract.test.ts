@@ -3,8 +3,10 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import Ajv2020 from "ajv/dist/2020.js";
+import { parseJaiAddress } from "../../../../scripts/lib/jai-handle.mjs";
 import rolemap from "../../../../../roles/rolemap.json";
-import { importLegacyPing, parseAddress, validatePacket } from "./packetContract";
+import { importLegacyPing, importPingV13, parseAddress, validatePacket } from "./packetContract";
 import { parseSessionId } from "../../../../scripts/validate-package-format-2.mjs";
 
 const sha = "a".repeat(40);
@@ -22,7 +24,11 @@ test("packet module initializes and parses in an isolated runtime without Node m
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText;
   const sandbox = { exports: {} as typeof import("./packetContract"),
-    require(name: string): never { throw new Error("Unexpected runtime dependency: " + name); } };
+    require(name: string) {
+      if (name === "../../../../scripts/lib/jai-handle.mjs") return { parseJaiAddress };
+      if (name === "ajv/dist/2020.js") return { default: Ajv2020 };
+      throw new Error("Unexpected runtime dependency: " + name);
+    } };
   runInNewContext(compiled, sandbox);
   assert.equal(sandbox.exports.parseAddress(instance).seat, seat);
 });
@@ -97,4 +103,60 @@ test("legacy import projects a read-only provenance record", () => {
   assert.ok(Object.isFrozen(legacy));
   assert.throws(() => validatePacket(legacy, context));
   assert.throws(() => importLegacyPing(ping));
+});
+
+const v13 = {
+  protocol: "JAI::PING:1.3", msg_id: "PING-A2-001", packet_kind: "PING",
+  timestamp_utc: "2026-12-03T12:00:00Z", as_of_utc: "2026-12-03T12:00:00Z",
+  from: "CONTROL_THREAD", to: ["JAI::DEV::BUILDER"], cc: ["ARCHITECT:SUPPORT"],
+  posture: "STRICT_EXPLORATION_QUARANTINE",
+  authority: { authority_effect: "NONE", repo_mutations_authorized: false, linear_mutations_authorized: false,
+    astra_burn_authorized: false, l2_spend_cap_usd: "0.00", production_actions_authorized: false },
+  subject: "Check the receipt", statements: [{ kind: "PROPOSAL", code: "Q1", summary: "Push the branch", evidence_refs: [] }],
+};
+const bridgeContext = { ...context, seats: new Set(["CONTROL_THREAD", "JAI::DEV::BUILDER", "ARCHITECT:SUPPORT"]),
+  ledger: new Map<string, string>() };
+
+test("v1.3 bridge projects read-only canonical packets for to and cc", async () => {
+  const result = await importPingV13({ jai_ping: v13 }, bridgeContext);
+  assert.equal(result.packets.length, 2);
+  assert.equal(result.warnings.length, 1);
+  assert.equal(result.duplicate, false);
+  for (const packet of result.packets) {
+    validatePacket(packet, context);
+    assert.equal(packet.protocol, "JAI::PING:1.1");
+    assert.equal(packet.repo_mutations_authorized, false);
+    assert.equal(packet.authority_from_address, false);
+    assert.equal(packet.verifier_authority, false);
+    assert.equal(packet.merge_authorized, false);
+    assert.equal(packet.layer_2_spend_usd, 0);
+  }
+});
+
+test("v1.3 bridge denies malformed, conflicting, and unbound envelopes", async () => {
+  for (const change of [
+    { from: "CONTROL_THREAD\n" }, { msg_id: "PING-A2-001\n" }, { to: ["JAI::DEV::VERIFIER"] },
+    { to: ["CONTROL_THREAD"] }, { cc: ["JAI::DEV::BUILDER"] },
+    { authority: { ...v13.authority, repo_mutations_authorized: true } },
+    { in_reply_to: "PING-A2-000" }, { protocol: "JAI::PING:1.2" }, { unknown_field: true },
+  ]) await assert.rejects(importPingV13({ jai_ping: { ...v13, ...change } }, bridgeContext));
+  const first = await importPingV13({ jai_ping: v13 }, bridgeContext);
+  const ledger = new Map([[v13.msg_id, first.digest]]);
+  const reordered = Object.fromEntries(Object.entries(v13).reverse());
+  const duplicate = await importPingV13({ jai_ping: reordered }, { ...bridgeContext, ledger });
+  assert.equal(duplicate.duplicate, true);
+  assert.deepEqual(duplicate.packets, []);
+  await assert.rejects(importPingV13({ jai_ping: { ...v13, subject: "Different payload" } }, { ...bridgeContext, ledger }), /L4/);
+});
+
+test("v1.3 PONG must match its slot and reference an observed message", async () => {
+  const pong = { ...v13, packet_kind: "PONG", msg_id: "PONG-A2-001", in_reply_to: v13.msg_id,
+    sender_slot: v13.from, response: { disposition: "SUPPORT", basis: "Synthetic", advisory_only: true } };
+  await assert.rejects(importPingV13({ jai_ping: pong }, bridgeContext), /L5/);
+  const bound = { ...bridgeContext, ledger: new Map([[v13.msg_id, "a".repeat(64)]]) };
+  await assert.rejects(importPingV13({ jai_ping: { ...pong, sender_slot: "ARCHITECT:SUPPORT" } }, bound), /L1/);
+  const result = await importPingV13({ jai_ping: pong }, bound);
+  assert.deepEqual(result.replies, [v13.msg_id]);
+  assert.equal(result.source_kind, "PONG");
+  assert.equal(result.packets[0].protocol, "JAI::PING:1.1");
 });
