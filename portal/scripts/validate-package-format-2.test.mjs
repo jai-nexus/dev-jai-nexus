@@ -327,7 +327,12 @@ test("P3 Format 2.1 governance, receipt semantics and supersession", async t => 
     ...evidence[0], path: "config/quarantine/chamber-a-7of7-seal-manifest-v0.json",
   }] }, /Chamber A cannot/);
 
+  const quarantinePath = "config/quarantine/fixture.json";
+  write(quarantinePath, { fixture: true });
   const established = commit("fixture P3 opening");
+  await rejects("reject non-manifest quarantine file used as evidence", programPath,
+    { ...program, evidence: [source(quarantinePath, established)] },
+    /Chamber A cannot supply authoritative evidence: config\/quarantine\/fixture\.json/, established);
   const contractTime = Number(git("show", "-s", "--format=%ct", established)) * 1000;
   function eventTime(ms, suffix = "0") {
     const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -375,6 +380,28 @@ test("P3 Format 2.1 governance, receipt semantics and supersession", async t => 
     assert.throws(() => ledgerEventPath({ ...acceptance, worktree_provenance: provenance }), /Invalid ledger event/);
     assert.throws(() => ledgerEventPath({ ...acceptance, human_attestation: { ...attestation, unknown: true } }), /Invalid ledger event/);
   });
+
+  const decision = { ...acceptance, receipt_class: "B9-CLASS-005 / DECISION_RECEIPT" };
+  const restrictedReceipts = [
+    ["builder 005", { ...delivery, receipt_class: decision.receipt_class }, /writer_role/],
+    ["verifier 005", { ...decision, writer_role: "verifier", principal_id: writers.verifier,
+      actor_id: "JAI::DEV::VERIFIER::CLAUDE::HIGH::2026-12-02" }, /writer_role/],
+    ["control-thread 007", acceptance, /receipt_class/],
+  ];
+  for (const [field, value] of [
+    ["attestation_effective_move", { effective_from_utc: decision.timestamp }],
+    ["allowed_signers_sha256", "a".repeat(64)],
+  ]) {
+    for (const [label, receipt, error] of restrictedReceipts) {
+      await t.test(field + " is rejected on " + label, () => {
+        assert.doesNotThrow(() => ledgerEventPath(receipt));
+        assert.throws(() => ledgerEventPath({ ...receipt, [field]: value }), error);
+      });
+    }
+    await t.test(field + " is accepted independently on control-thread 005", () => {
+      assert.doesNotThrow(() => ledgerEventPath({ ...decision, [field]: value }));
+    });
+  }
 
   await t.test("W1 allows unsigned acceptance and the anchor is inclusive for scoped receipts", async () => {
     const receipt = path.join(root, ledgerEventPath(acceptance));

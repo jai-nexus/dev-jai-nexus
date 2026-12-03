@@ -1033,12 +1033,25 @@
         },
         {
           "if": {
-            "type": "object",
-            "properties": {
-              "attestation_effective_move": {}
-            },
-            "required": [
-              "attestation_effective_move"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "attestation_effective_move": {}
+                },
+                "required": [
+                  "attestation_effective_move"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "allowed_signers_sha256": {}
+                },
+                "required": [
+                  "allowed_signers_sha256"
+                ]
+              }
             ]
           },
           "then": {
