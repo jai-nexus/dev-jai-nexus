@@ -5,12 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { validate, receiptHash } from "./validate-package-format-2.mjs";
+import { assertAttestationScope, assertWriterIdentity, ledgerEventPath, validate, receiptHash } from "./validate-package-format-2.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const baseline = "2a6fbfc7828e20c41fb4fcc8d0ff949b4f62aab8";
 const amendment = ".nexus/amendments/corpus-v1/motion-0248/amendment-01-q4m11y26-p2-scoping-and-format-2.yaml";
 const schema = ".nexus/context/package-format-2.schema.json";
+const schema21 = ".nexus/context/package-format-2-1.schema.json";
 
 test("Package Format 2 compares temporary records to explicit Git history", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "jai-format2-"));
@@ -29,7 +30,7 @@ test("Package Format 2 compares temporary records to explicit Git history", asyn
   git("clone", "--quiet", "--shared", "--no-checkout", repo, ".");
   git("config", "core.autocrlf", "false");
   git("checkout", "--quiet", "--detach", baseline);
-  for (const name of [".nexus/corpus.yaml", amendment, schema]) write(name, fs.readFileSync(path.join(repo, name), "utf8"));
+  for (const name of [".nexus/corpus.yaml", amendment, schema, schema21]) write(name, fs.readFileSync(path.join(repo, name), "utf8"));
 
   const env = { package_format: 2, corpus_id: "corpus-v1" };
   const mo = { ...env, motion_id: "motion-9999" };
@@ -224,4 +225,245 @@ test("Package Format 2 compares temporary records to explicit Git history", asyn
     commit("restore original contract bytes");
     await assert.rejects(check(established), /Immutable historical record changed/);
   });
+});
+
+test("P3 Format 2.1 governance, receipt semantics and supersession", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jai-format21-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  function git(...args) {
+    return execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + path.join(root, "no-hooks"),
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
+      cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  }
+  function write(file, value) {
+    const target = path.join(root, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, typeof value === "string" ? value : JSON.stringify(value) + "\n");
+  }
+  function commit(message) {
+    git("add", "--all");
+    git("commit", "--quiet", "-m", message);
+    return git("rev-parse", "HEAD");
+  }
+  async function rejects(label, file, value, error, base = baseline) {
+    await t.test(label, async () => {
+      const target = path.join(root, file);
+      const previous = fs.existsSync(target) ? fs.readFileSync(target) : null;
+      write(file, value);
+      try {
+        await assert.rejects(validate(root, base), error);
+      } finally {
+        if (previous) fs.writeFileSync(target, previous);
+        else fs.unlinkSync(target);
+      }
+    });
+  }
+  git("clone", "--quiet", "--shared", "--no-checkout", repo, ".");
+  git("config", "core.autocrlf", "false");
+  git("checkout", "--quiet", "--detach", baseline);
+  for (const file of [".nexus/corpus.yaml", amendment, schema, schema21]) {
+    write(file, fs.readFileSync(path.join(repo, file), "utf8"));
+  }
+  const slug = "jai-founder-developer-workflow-pilot-v0";
+  const identity = { package_format: 2, corpus_id: "corpus-v1", motion_id: "motion-0248",
+    program_code: "Q4M12Y26-P3", program_id: slug, program_slug: slug };
+  const dir = ".nexus/programs/corpus-v1/motion-0248/" + slug;
+  const programPath = dir + "/program.yaml";
+  const batchPath = dir + "/batches.yaml";
+  const laneDir = lane => dir + "/lanes/" + lane;
+  const contractPath = lane => laneDir(lane) + "/contract.yaml";
+  const estimatePath = lane => laneDir(lane) + "/estimate.yaml";
+  const motion = ".nexus/motions/motion-0248/motion.yaml";
+  function source(path, source_commit) {
+    return { path, source_commit, source_blob: git("rev-parse", source_commit + ":" + path) };
+  }
+  const evidence = [source(motion, baseline)];
+  const program = { ...identity, document_kind: "program", status: "OPEN", evidence };
+  const writers = { builder: "Fixture builder", verifier: "Fixture reviewer", "control-thread": "Jerry Ingram" };
+  function lane(lane_coordinate, depends_on) {
+    return { ...identity, document_kind: "lane_contract", lane_coordinate, depends_on, writers, evidence,
+      write_repo: "jai-nexus/dev-jai-nexus" };
+  }
+  function estimate(lane_coordinate) {
+    return { ...identity, document_kind: "lane_estimate", lane_coordinate, prior_estimate_founder_minutes: 60 };
+  }
+  function batches(lanes) {
+    return { ...identity, document_kind: "batches", batches: [{ batch_id: "A", lanes }] };
+  }
+  write(programPath, program);
+  write(batchPath, batches(["A1", "A2"]));
+  write(contractPath("A1"), lane("A1", ["A2"]));
+  write(contractPath("A2"), lane("A2", []));
+  for (const coordinate of ["A1", "A2"]) write(estimatePath(coordinate), estimate(coordinate));
+
+  await t.test("markerless opening and both raw 2 spellings pass", async () => {
+    const fields = Object.entries(program).map(([key, value]) => key + ": " + JSON.stringify(value));
+    write(programPath, fields.join("\n") + '\nformat_revision: "2.1"\n');
+    await validate(root, baseline);
+    write(programPath, program);
+    const result = await validate(root, baseline);
+    assert.equal(result.documents, 8);
+  });
+  await t.test("a P3 checkout missing the 2.1 schema fails closed", async () => {
+    const file = path.join(root, schema21);
+    const bytes = fs.readFileSync(file);
+    fs.unlinkSync(file);
+    try { await assert.rejects(validate(root, baseline), /Missing Package Format 2.1 schema/); }
+    finally { fs.writeFileSync(file, bytes); }
+  });
+  for (const token of ["2.0", "+2", "0x2", "2e0", '"2"']) {
+    const yaml = Object.entries(program).map(([key, value]) =>
+      key + ": " + (key === "package_format" ? token : JSON.stringify(value)));
+    await rejects("reject YAML package format token " + token, programPath, yaml.join("\n") + "\n", /package_format/);
+  }
+  await rejects("reject unquoted revision", programPath,
+    JSON.stringify(program).replace(/}$/, ',"format_revision":2.1}'), /format_revision/);
+  await rejects("reject an unbatched lane without lineage", batchPath, batches(["A1"]), /batch membership or lineage/);
+  await rejects("reject a council address bound in a lane contract",
+    contractPath("A1"), { ...lane("A1", ["A2"]), writers: { ...writers, verifier: "JAI::COUNCIL::VERIFIER:AUDITOR" } },
+    /Address-only seat/);
+  await rejects("reject quarantine manifest used as evidence", programPath, { ...program, evidence: [{
+    ...evidence[0], path: "config/quarantine/chamber-a-7of7-seal-manifest-v0.json",
+  }] }, /Chamber A cannot/);
+
+  const quarantinePath = "config/quarantine/fixture.json";
+  write(quarantinePath, { fixture: true });
+  const established = commit("fixture P3 opening");
+  await rejects("reject non-manifest quarantine file used as evidence", programPath,
+    { ...program, evidence: [source(quarantinePath, established)] },
+    /Chamber A cannot supply authoritative evidence: config\/quarantine\/fixture\.json/, established);
+  const contractTime = Number(git("show", "-s", "--format=%ct", established)) * 1000;
+  function eventTime(ms, suffix = "0") {
+    const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let time = ms;
+    let prefix = "";
+    for (let i = 0; i < 10; i++) {
+      prefix = alphabet[time % 32] + prefix;
+      time = Math.floor(time / 32);
+    }
+    return { timestamp: new Date(ms).toISOString(), event_id: prefix + "0".repeat(15) + suffix };
+  }
+  const delivery = { ...identity, ...eventTime(contractTime + 1000), document_kind: "ledger_event", lane_coordinate: "A1",
+    actor_id: "JAI::DEV::BUILDER::GPT-6.2-ASTRA::HIGH::2026-12-02", writer_role: "builder", principal_id: writers.builder,
+    receipt_class: "B9-CLASS-004 / DELIVERY_RECEIPT", authority_granted: false,
+    contract_source: source(contractPath("A1"), established), evidence, prev_ledger_entry_hash: null,
+    lane_status: "DELIVERED", founder_minutes_status: "NOT_APPLICABLE", observed_founder_minutes: null, rework_count_delta: 0 };
+  const acceptance = { ...delivery, ...eventTime(contractTime + 1000, "1"), writer_role: "control-thread",
+    actor_id: writers["control-thread"], principal_id: writers["control-thread"],
+    receipt_class: "B9-CLASS-007 / CONTROL_ACCEPTANCE_RECEIPT", lane_status: "ACCEPTED" };
+  const attestation = { scheme: "SSH-SIG-V1", namespace: "jai-receipt-v1", signer_principal: writers["control-thread"],
+    signer_key_fingerprint: "SHA256:" + "A".repeat(43), attested_payload_hash: receiptHash(acceptance),
+    signature: "-----BEGIN SSH SIGNATURE-----\nZmFrZQ==\n-----END SSH SIGNATURE-----\n" };
+  const clock = { start: "2026-12-02T00:00:00.000Z", stop: "2026-12-02T00:02:00.000Z", excluded_idle_seconds: 60,
+    source: "SELF_REPORTED" };
+  const provenance = { store_id: "fixture", branch: "fixture", base_sha: baseline, head_sha: established };
+  const deliveryPath = ledgerEventPath(delivery);
+  write(deliveryPath, delivery);
+
+  await t.test("every 2.1 minutes status and closed receipt blocks are enforced in writer preflight", () => {
+    assert.doesNotThrow(() => ledgerEventPath({ ...delivery, founder_minutes_status: "UNMEASURED" }));
+    assert.doesNotThrow(() => ledgerEventPath({ ...delivery, founder_minutes_status: "MEASURED",
+      observed_founder_minutes: 1, founder_clock: clock, worktree_provenance: provenance, format_revision: "2.1" }));
+    assert.doesNotThrow(() => ledgerEventPath({ ...acceptance, human_attestation: attestation }));
+    for (const change of [
+      { founder_minutes_status: undefined },
+      { founder_minutes_status: "MEASURED", observed_founder_minutes: null },
+      { founder_minutes_status: "MEASURED", observed_founder_minutes: 0 },
+      { founder_minutes_status: "UNMEASURED", observed_founder_minutes: 0 },
+      { founder_minutes_status: "UNMEASURED", observed_founder_minutes: 2 },
+      { founder_minutes_status: "NOT_APPLICABLE", observed_founder_minutes: 5 },
+      { founder_clock: { ...clock, unknown: true } },
+      { worktree_provenance: { ...provenance, unknown: true } },
+      { human_attestation: attestation },
+    ]) assert.throws(() => ledgerEventPath({ ...delivery, ...change }), /Invalid ledger event/);
+    assert.throws(() => ledgerEventPath({ ...acceptance, worktree_provenance: provenance }), /Invalid ledger event/);
+    assert.throws(() => ledgerEventPath({ ...acceptance, human_attestation: { ...attestation, unknown: true } }), /Invalid ledger event/);
+  });
+
+  const decision = { ...acceptance, receipt_class: "B9-CLASS-005 / DECISION_RECEIPT" };
+  const restrictedReceipts = [
+    ["builder 005", { ...delivery, receipt_class: decision.receipt_class }, /writer_role/],
+    ["verifier 005", { ...decision, writer_role: "verifier", principal_id: writers.verifier,
+      actor_id: "JAI::DEV::VERIFIER::CLAUDE::HIGH::2026-12-02" }, /writer_role/],
+    ["control-thread 007", acceptance, /receipt_class/],
+  ];
+  for (const [field, value] of [
+    ["attestation_effective_move", { effective_from_utc: decision.timestamp }],
+    ["allowed_signers_sha256", "a".repeat(64)],
+  ]) {
+    for (const [label, receipt, error] of restrictedReceipts) {
+      await t.test(field + " is rejected on " + label, () => {
+        assert.doesNotThrow(() => ledgerEventPath(receipt));
+        assert.throws(() => ledgerEventPath({ ...receipt, [field]: value }), error);
+      });
+    }
+    await t.test(field + " is accepted independently on control-thread 005", () => {
+      assert.doesNotThrow(() => ledgerEventPath({ ...decision, [field]: value }));
+    });
+  }
+
+  await t.test("W1 allows unsigned acceptance and the anchor is inclusive for scoped receipts", async () => {
+    const receipt = path.join(root, ledgerEventPath(acceptance));
+    write(ledgerEventPath(acceptance), acceptance);
+    try { await validate(root, established); }
+    finally { fs.unlinkSync(receipt); }
+    assert.doesNotThrow(() => assertAttestationScope(acceptance, new Date(contractTime + 1001).toISOString()));
+    for (const receipt_class of [
+      "B9-CLASS-005 / DECISION_RECEIPT",
+      "B9-CLASS-007 / CONTROL_ACCEPTANCE_RECEIPT",
+      "B9-CLASS-011 / LIFECYCLE_TRANSITION_RECEIPT",
+    ]) assert.throws(() => assertAttestationScope({ ...acceptance, receipt_class }, acceptance.timestamp), /requires human_attestation/);
+    assert.doesNotThrow(() => assertAttestationScope({ ...acceptance, human_attestation: attestation }, acceptance.timestamp));
+    assert.doesNotThrow(() => assertAttestationScope({ ...acceptance, program_code: "Q4M11Y26-P2" }, acceptance.timestamp));
+    assert.throws(() => assertWriterIdentity({ ...acceptance, rework_count_delta: 1, human_attestation: attestation }),
+      /Attestation payload hash mismatch/);
+  });
+  await t.test("2.1 address-only aliases cannot act as writer, ledger principal, or signer", () => {
+    for (const address of ["VERIFIER:AUDITOR", "ARCHITECT:SUPPORT", "JAI::COUNCIL::VERIFIER:AUDITOR",
+      "JAI::COUNCIL::ARCHITECT:SUPPORT", "JAI::COUNCIL::BUILDER", "JAI::AGENT::ATLAS"]) {
+      assert.throws(() => assertWriterIdentity({ ...delivery, principal_id: address }), /Address-only seat/);
+      assert.throws(() => assertWriterIdentity({ ...delivery, actor_id: address }), /Address-only seat/);
+      assert.throws(() => assertWriterIdentity({ ...acceptance, human_attestation: { ...attestation, signer_principal: address } }),
+        /Address-only seat/);
+    }
+  });
+  for (const token of ["2.0", "2e0", '"2"']) {
+    await rejects("reject JSON package format token " + token, deliveryPath,
+      JSON.stringify(delivery).replace('"package_format":2', '"package_format":' + token), /package_format/, established);
+  }
+  await rejects("reject founder clock inconsistent with measured minutes", deliveryPath, {
+    ...delivery, founder_minutes_status: "MEASURED", observed_founder_minutes: 2, founder_clock: clock,
+  }, /Founder clock minutes mismatch/, established);
+  const early = { ...delivery, ...eventTime(contractTime - 1) };
+  await rejects("reject receipt before its contract commit", ledgerEventPath(early), early, /precedes contract commit/, established);
+  const backdated = { ...delivery, ...eventTime(contractTime + 999), prev_ledger_entry_hash: receiptHash(delivery) };
+  await rejects("reject append with non-increasing stream ULID", ledgerEventPath(backdated), backdated,
+    /Non-increasing ULID|Broken ledger predecessor/, established);
+
+  const lineagePath = laneDir("A2") + "/lineage.yaml";
+  const lineage = { ...identity, document_kind: "lane_lineage", lane_coordinate: "A2", successor_lane: "A1",
+    disposition: "SUPERSEDED_UNEXECUTED", reason: "Fixture supersession", decision: evidence[0],
+    predecessor_contract: source(contractPath("A2"), established), receipts_at_supersession: 0, human_attestation: attestation };
+  write(batchPath, batches(["A1"]));
+  write(lineagePath, lineage);
+  await t.test("lineage covers an unexecuted lane and permits a pre-existing dependent", async () => {
+    await validate(root, established);
+  });
+  await rejects("reject unknown lineage property", lineagePath, { ...lineage, unknown: true }, /additional properties/, established);
+  await rejects("reject batched predecessor", batchPath, batches(["A1", "A2"]), /batch membership or lineage/, established);
+  await rejects("reject missing or unbatched lineage successor", lineagePath, { ...lineage, successor_lane: "A3" },
+    /Lineage successor must be a batched lane/, established);
+  const predecessorEvent = { ...delivery, ...eventTime(contractTime + 1000, "2"), lane_coordinate: "A2",
+    contract_source: source(contractPath("A2"), established) };
+  await rejects("reject lineage for predecessor with any receipt", ledgerEventPath(predecessorEvent), predecessorEvent,
+    /Superseded lane has ledger receipts/, established);
+  const superseded = commit("fixture superseded lane");
+  await rejects("reject an edit to committed lineage", lineagePath, { ...lineage, reason: "changed" },
+    /Immutable historical record changed/, superseded);
+  write(contractPath("A3"), lane("A3", ["A2"]));
+  write(estimatePath("A3"), estimate("A3"));
+  write(batchPath, batches(["A1", "A3"]));
+  commit("fixture dependent introduced after lineage");
+  await assert.rejects(validate(root, superseded), /Dependent contract must predate lineage/);
 });
