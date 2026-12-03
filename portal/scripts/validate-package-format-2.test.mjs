@@ -1,17 +1,87 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertAttestationScope, assertWriterIdentity, ledgerEventPath, validate, receiptHash } from "./validate-package-format-2.mjs";
+import { assertAttestationScope, assertWriterIdentity, ledgerEventPath, validate, receiptHash, parseSessionId,
+  readWriterRegistry, registryWriterContext } from "./validate-package-format-2.mjs";
+
+import { parseHandle, formatHandle, handleKey, threadTitleOf, closeThread, reEpoch, canonicalizeHandle,
+  toFilename, fromFilename, wireSeat, roleOf } from "./lib/jai-handle.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const baseline = "2a6fbfc7828e20c41fb4fcc8d0ff949b4f62aab8";
 const amendment = ".nexus/amendments/corpus-v1/motion-0248/amendment-01-q4m11y26-p2-scoping-and-format-2.yaml";
 const schema = ".nexus/context/package-format-2.schema.json";
 const schema21 = ".nexus/context/package-format-2-1.schema.json";
+
+const registryFile = "config/identity/writer-identity-registry-v0.json";
+const signerFile = "config/identity/allowed_signers";
+const mirrorFile = "config/identity/attestation-effective.json";
+
+function testSigner(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "jai-ssh-fixture-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const key = path.join(directory, "ephemeral");
+  const keygen = (...args) => execFileSync("ssh-keygen", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  keygen("-q", "-t", "ed25519", "-N", "", "-f", key);
+  const publicKey = fs.readFileSync(key + ".pub", "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
+  const fingerprint = keygen("-lf", key + ".pub").trim().split(/\s+/)[1];
+  let count = 0;
+  return { fingerprint, allowed: '"Jerry Ingram" ' + publicKey + "\n", sign(payload) {
+    const digest = receiptHash(payload);
+    const input = path.join(directory, "payload-" + ++count);
+    fs.writeFileSync(input, digest, { flag: "wx" });
+    keygen("-Y", "sign", "-f", key, "-n", "jai-receipt-v1", input);
+    const signature = fs.readFileSync(input + ".sig", "utf8").replace(/\r\n/g, "\n");
+    return { ...payload, human_attestation: { scheme: "SSH-SIG-V1", namespace: "jai-receipt-v1",
+      signer_principal: "Jerry Ingram", signer_key_fingerprint: fingerprint, attested_payload_hash: digest, signature } };
+  } };
+}
+
+function writerRegistry(...fingerprints) {
+  const registry = JSON.parse(fs.readFileSync(path.join(repo, registryFile), "utf8"));
+  registry.principals.find(entry => entry.kind === "human").signer_fingerprints = fingerprints;
+  return registry;
+}
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+test("Candidate A1 handle vectors, lifecycle keys and positional interoperability", () => {
+  const { vectors } = JSON.parse(fs.readFileSync(path.join(repo, "config/identity/jai-handle-conformance-vectors-v0.json"), "utf8"));
+  assert.ok(vectors.length >= 40);
+  for (const { input, tier, error, seqMode } of vectors) {
+    if (error) {
+      assert.throws(() => parseHandle(input, { seqMode }), { message: error });
+      continue;
+    }
+    const parsed = parseHandle(input, { seqMode });
+    assert.equal(parsed.tier, tier, input);
+    assert.equal(parsed.authority, "ZERO_GATES_GRANTED");
+    assert.equal(formatHandle(parsed), input);
+    if (!seqMode) assert.equal(fromFilename(toFilename(input)), input);
+  }
+  const title = "JAI::DEV::BUILDER::2024:02:29:01::OPEN";
+  const epoch = "JAI::DEV::BUILDER::GPT-6:HIGH::2024:02:29:01::OPEN";
+  const [closed, opened] = reEpoch(epoch, "GPT-6", "XHIGH");
+  assert.equal(threadTitleOf(epoch), title);
+  assert.equal(closeThread(title), title.replace("OPEN", "CLOSED"));
+  assert.equal(handleKey(epoch), handleKey(closed));
+  assert.match(opened, /:02::OPEN$/);
+  assert.throws(() => reEpoch(epoch, "GPT-6", "XHIGH", [handleKey(opened)]), /EPOCH_SEQ_COLLISION/);
+  assert.throws(() => toFilename("CON"), /FILENAME_RESERVED/);
+  assert.throws(() => toFilename(epoch.replace("GPT-6", "GPT--6")), /FILENAME_AMBIGUOUS/);
+  assert.equal(canonicalizeHandle("JAI::BUILDER::DEV"), "JAI::DEV::BUILDER");
+  assert.equal(wireSeat("JAI::DEV::BUILDER", ["JAI::BUILDER::DEV"]), "JAI::BUILDER::DEV");
+  assert.equal(roleOf("JAI::BUILDER::DEV"), "BUILDER");
+  assert.equal(roleOf("JAI::AGENT::ATLAS"), null);
+  assert.equal(parseSessionId(epoch).seat, parseSessionId("JAI::DEV::BUILDER::GPT-6::HIGH::2026-12-03").seat);
+});
 
 test("Package Format 2 compares temporary records to explicit Git history", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "jai-format2-"));
@@ -280,7 +350,7 @@ test("P3 Format 2.1 governance, receipt semantics and supersession", async t => 
   }
   const evidence = [source(motion, baseline)];
   const program = { ...identity, document_kind: "program", status: "OPEN", evidence };
-  const writers = { builder: "Fixture builder", verifier: "Fixture reviewer", "control-thread": "Jerry Ingram" };
+  const writers = { builder: "ChatGPT / Codex", verifier: "Claude", "control-thread": "Jerry Ingram" };
   function lane(lane_coordinate, depends_on) {
     return { ...identity, document_kind: "lane_contract", lane_coordinate, depends_on, writers, evidence,
       write_repo: "jai-nexus/dev-jai-nexus" };
@@ -441,15 +511,30 @@ test("P3 Format 2.1 governance, receipt semantics and supersession", async t => 
   await rejects("reject append with non-increasing stream ULID", ledgerEventPath(backdated), backdated,
     /Non-increasing ULID|Broken ledger predecessor/, established);
 
+  const signer = testSigner(t);
+  write(registryFile, writerRegistry(signer.fingerprint));
+  write(signerFile, signer.allowed);
+  const enrollment = signer.sign({ ...decision, ...eventTime(contractTime + 2000), lane_status: "VERIFIED",
+    allowed_signers_sha256: sha256(signer.allowed) });
+  write(ledgerEventPath(enrollment), enrollment);
+  commit("fixture atomic key enrollment");
+
   const lineagePath = laneDir("A2") + "/lineage.yaml";
-  const lineage = { ...identity, document_kind: "lane_lineage", lane_coordinate: "A2", successor_lane: "A1",
+  const lineage = signer.sign({ ...identity, document_kind: "lane_lineage", lane_coordinate: "A2", successor_lane: "A1",
     disposition: "SUPERSEDED_UNEXECUTED", reason: "Fixture supersession", decision: evidence[0],
-    predecessor_contract: source(contractPath("A2"), established), receipts_at_supersession: 0, human_attestation: attestation };
+    predecessor_contract: source(contractPath("A2"), established), receipts_at_supersession: 0 });
   write(batchPath, batches(["A1"]));
   write(lineagePath, lineage);
   await t.test("lineage covers an unexecuted lane and permits a pre-existing dependent", async () => {
     await validate(root, established);
   });
+  const tamperedLineage = { ...lineage, reason: "Tampered after signing" };
+  await rejects("MA5 lineage payload must match its attested hash", lineagePath, tamperedLineage,
+    /Attestation signer or payload hash mismatch/, established);
+  const { human_attestation: originalProof, ...tamperedPayload } = tamperedLineage;
+  await rejects("MA5 changing the declared hash cannot repair a tampered lineage signature", lineagePath, {
+    ...tamperedPayload, human_attestation: { ...originalProof, attested_payload_hash: receiptHash(tamperedPayload) },
+  }, /Invalid SSH attestation/, established);
   await rejects("reject unknown lineage property", lineagePath, { ...lineage, unknown: true }, /additional properties/, established);
   await rejects("reject batched predecessor", batchPath, batches(["A1", "A2"]), /batch membership or lineage/, established);
   await rejects("reject missing or unbatched lineage successor", lineagePath, { ...lineage, successor_lane: "A3" },
@@ -466,4 +551,407 @@ test("P3 Format 2.1 governance, receipt semantics and supersession", async t => 
   write(batchPath, batches(["A1", "A3"]));
   commit("fixture dependent introduced after lineage");
   await assert.rejects(validate(root, superseded), /Dependent contract must predate lineage/);
+});
+
+
+test("A2 verifies signed enrollment, anchor history, and W1/W2 receipts", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jai-a2-history-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const signer = testSigner(t);
+  const other = testSigner(t);
+  const third = testSigner(t);
+  function git(...args) {
+    return execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + path.join(root, "no-hooks"),
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  }
+  const absolute = file => path.join(root, file);
+  function write(file, value) {
+    fs.mkdirSync(path.dirname(absolute(file)), { recursive: true });
+    fs.writeFileSync(absolute(file), typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value) + "\n");
+  }
+  function commit(message) {
+    git("add", "--all");
+    git("commit", "--quiet", "-m", message);
+    return git("rev-parse", "HEAD");
+  }
+  async function scenario(label, changes, error) {
+    await t.test(label, async () => {
+      const originals = new Map();
+      try {
+        for (const [file, value] of Object.entries(changes)) {
+          const prior = fs.existsSync(absolute(file)) ? fs.readFileSync(absolute(file)) : null;
+          originals.set(file, prior);
+          if (value === null) fs.unlinkSync(absolute(file));
+          else write(file, value);
+        }
+        if (error) await assert.rejects(validate(root, opening), error);
+        else await validate(root, opening);
+      } finally {
+        for (const [file, prior] of originals) {
+          if (prior !== null) write(file, prior);
+          else fs.rmSync(absolute(file), { force: true });
+        }
+      }
+    });
+  }
+  git("clone", "--quiet", "--shared", "--no-checkout", repo, ".");
+  git("config", "core.autocrlf", "false");
+  git("checkout", "--quiet", "--detach", baseline);
+  for (const file of [".nexus/corpus.yaml", amendment, schema, schema21])
+    write(file, fs.readFileSync(path.join(repo, file)));
+  write(registryFile, writerRegistry());
+  const program = "jai-founder-developer-workflow-pilot-v0";
+  const identity = { package_format: 2, corpus_id: "corpus-v1", motion_id: "motion-0248",
+    program_code: "Q4M12Y26-P3", program_id: program, program_slug: program };
+  const dir = ".nexus/programs/corpus-v1/motion-0248/" + program;
+  const contractPath = lane => dir + "/lanes/" + lane + "/contract.yaml";
+  const motion = ".nexus/motions/motion-0248/motion.yaml";
+  function source(path, source_commit) {
+    return { path, source_commit, source_blob: git("rev-parse", source_commit + ":" + path) };
+  }
+  const evidence = [source(motion, baseline)];
+  const writers = { builder: "ChatGPT / Codex", verifier: "Claude", "control-thread": "Jerry Ingram" };
+  write(dir + "/program.yaml", { ...identity, document_kind: "program", status: "OPEN", evidence });
+  write(dir + "/batches.yaml", { ...identity, document_kind: "batches", batches: [{ batch_id: "A", lanes: ["A1", "A2"] }] });
+  for (const lane_coordinate of ["A1", "A2"]) write(contractPath(lane_coordinate), {
+    ...identity, document_kind: "lane_contract", lane_coordinate, write_repo: "jai-nexus/dev-jai-nexus",
+    depends_on: lane_coordinate === "A2" ? ["A1"] : [], writers, evidence,
+  });
+  const opening = commit("A2 fixture opening and bootstrap registry");
+  const epoch = Number(git("show", "-s", "--format=%ct", opening)) * 1000;
+  const stamp = offset => new Date(epoch + offset).toISOString();
+  const classes = { "005": "DECISION_RECEIPT", "007": "CONTROL_ACCEPTANCE_RECEIPT", "011": "LIFECYCLE_TRANSITION_RECEIPT" };
+  function event(offset, lane_coordinate, kind, previous = null) {
+    const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let time = epoch + offset;
+    let ulid = "";
+    for (let i = 0; i < 10; i++) {
+      ulid = alphabet[time % 32] + ulid;
+      time = Math.floor(time / 32);
+    }
+    return { ...identity, document_kind: "ledger_event", lane_coordinate,
+      timestamp: stamp(offset), event_id: ulid + "0".repeat(16),
+      writer_role: "control-thread", actor_id: "Jerry Ingram", principal_id: "Jerry Ingram",
+      receipt_class: "B9-CLASS-" + kind + " / " + classes[kind], authority_granted: false,
+      contract_source: source(contractPath(lane_coordinate), opening), evidence,
+      prev_ledger_entry_hash: previous, lane_status: kind === "007" ? "ACCEPTED" : "VERIFIED",
+      founder_minutes_status: "UNMEASURED", observed_founder_minutes: null, rework_count_delta: 0 };
+  }
+  function fileOf(doc) {
+    return ".nexus/ledger/corpus-v1/motion-0248/" + program + "/" +
+      doc.lane_coordinate + "/" + doc.writer_role + "/" + doc.timestamp.replace(/[-:.]/g, "") + "-" + doc.event_id + ".json";
+  }
+  function mirror(doc, move = false) {
+    return { effective_from_utc: move ? doc.attestation_effective_move.effective_from_utc : doc.timestamp,
+      derivation: move ? "CT_005_EARLIER_MOVE" : "A2_007", governing_receipt: {
+        class: move ? "005" : "007", stream_path: ledgerEventPath(doc), ulid: doc.event_id, receipt_hash: receiptHash(doc),
+      } };
+  }
+
+  const w1 = event(1000, "A1", "007");
+  write(ledgerEventPath(w1), w1);
+  const beforeEnrollment = commit("W1 unsigned A1 acceptance");
+  await t.test("W1 passes without keys", () => validate(root, opening));
+  await scenario("MA15 pre-enrollment fingerprint claims require allowed_signers",
+    { [registryFile]: writerRegistry(signer.fingerprint) }, /Registry fingerprints require allowed_signers enrollment/);
+  const a3 = { ...identity, document_kind: "lane_contract", lane_coordinate: "A3",
+    write_repo: "jai-nexus/dev-jai-nexus", depends_on: [], evidence };
+  const withA3 = { ...identity, document_kind: "batches", batches: [{ batch_id: "A", lanes: ["A1", "A2", "A3"] }] };
+  for (const builder of ["Unregistered Builder", "Claude"]) {
+    await scenario("MA26 contract rejects a builder without the registered role: " + builder, {
+      [contractPath("A3")]: { ...a3, writers: { ...writers, builder } }, [dir + "/batches.yaml"]: withA3,
+    }, /Unregistered writer principal or role/);
+  }
+  const wrongFamily = { ...event(1500, "A2", "005"), writer_role: "builder", principal_id: writers.builder,
+    receipt_class: "B9-CLASS-004 / DELIVERY_RECEIPT", actor_id: "JAI::DEV::BUILDER::CLAUDE:HIGH::2026:12:03:01::OPEN" };
+  await scenario("MA25 full validation rejects a receipt with an actor from the wrong model family",
+    { [fileOf(wrongFamily)]: wrongFamily }, /registered writer seat and model family/);
+
+  const voluntary = signer.sign(event(2000, "A2", "005"));
+  await scenario("D-X1 a voluntary signature with no key store fails closed", { [fileOf(voluntary)]: voluntary },
+    /Attestation requires allowed_signers/);
+  const registration = signer.sign({ ...event(2000, "A2", "005"), allowed_signers_sha256: sha256(signer.allowed) });
+  write(signerFile, signer.allowed);
+  write(registryFile, writerRegistry(signer.fingerprint));
+  write(ledgerEventPath(registration), registration);
+  const enrolled = commit("atomic enrollment with no self-commit evidence");
+  await t.test("atomic signed enrollment in a single Git commit validates in W1", () => validate(root, opening));
+  await t.test("seat CLI appends through a pinned local proposal using the registered role and actor", async t => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "jai-a2-seat-"));
+    t.after(() => fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 3 }));
+    const bare = path.join(fixture, "proposal.git");
+    git("clone", "--bare", "--quiet", "--shared", ".", bare);
+    git("--git-dir", bare, "update-ref", "refs/heads/main", enrolled);
+    git("--git-dir", bare, "update-ref", "refs/heads/builder-fixture", enrolled);
+    const builder = { ...event(2500, "A2", "005"), writer_role: "builder", principal_id: writers.builder,
+      actor_id: "JAI::DEV::BUILDER::GPT-6:HIGH::2026:12:03:01::OPEN", receipt_class: "B9-CLASS-004 / DELIVERY_RECEIPT",
+      lane_status: "DELIVERED", founder_minutes_status: "NOT_APPLICABLE" };
+    const input = path.join(fixture, "event.json");
+    fs.writeFileSync(input, JSON.stringify(builder));
+    const out = JSON.parse(execFileSync(process.execPath, [path.join(repo, "portal/scripts/jai-receipt.mjs"),
+      "append", bare, "builder-fixture", enrolled, enrolled, "builder", writers.builder, builder.actor_id, input],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+    assert.equal(out.appended, true);
+    assert.equal(out.hash, receiptHash(builder));
+    assert.equal(git("--git-dir", bare, "rev-parse", "refs/heads/main"), enrolled);
+    assert.equal(git("--git-dir", bare, "rev-parse", "refs/heads/builder-fixture"), out.head);
+  });
+  const replay = signer.sign(event(3000, "A2", "011", receiptHash(registration)));
+  const wrongSignature = { ...replay, human_attestation: { ...replay.human_attestation,
+    signature: registration.human_attestation.signature } };
+  await scenario("D-X1 W1 rejects replay of a real signature on a different payload", { [fileOf(replay)]: wrongSignature }, /Invalid SSH attestation/);
+  await scenario("D-N9 unaccompanied allowed_signers byte change is rejected",
+    { [signerFile]: signer.allowed + "# changed\n" }, /change requires a signed 005/);
+  const extra = signer.allowed + other.allowed;
+  const incomplete = signer.sign({ ...event(3400, "A2", "005", receiptHash(registration)), allowed_signers_sha256: sha256(extra) });
+  await scenario("D-N8 every allowed fingerprint must be in a signed registration", {
+    [signerFile]: extra, [registryFile]: writerRegistry(signer.fingerprint, other.fingerprint), [fileOf(incomplete)]: incomplete,
+  }, /fingerprint has no signed key-registration 005/);
+  await scenario("registry rejects a missing enrolled signer fingerprint",
+    { [registryFile]: writerRegistry() }, /Registry signer fingerprints must match/);
+
+  const changedSigners = signer.allowed + "# different bytes\n";
+  const wrongDigest = signer.sign({ ...event(3500, "A2", "005", receiptHash(registration)),
+    allowed_signers_sha256: sha256(signer.allowed) });
+  await scenario("MA16 signed 005 must name the exact SHA-256 of allowed_signers",
+    { [signerFile]: changedSigners, [fileOf(wrongDigest)]: wrongDigest }, /allowed_signers hash needs a signed control-thread key-registration 005/);
+
+  function rotation(newSigner, allowed = signer.allowed + newSigner.allowed) {
+    const digest = sha256(allowed);
+    const authorization = signer.sign({ ...event(4000, "A2", "005", receiptHash(registration)), allowed_signers_sha256: digest });
+    const selfRegistration = newSigner.sign({ ...event(4500, "A2", "005", receiptHash(authorization)), allowed_signers_sha256: digest });
+    return { allowed, digest, authorization, selfRegistration };
+  }
+  const secondKey = rotation(other, other.allowed);
+  const selfOnly = other.sign({ ...event(4500, "A2", "005", receiptHash(registration)), allowed_signers_sha256: secondKey.digest });
+  await scenario("MA13 a newly added key cannot authorize its own rotation",
+    { [signerFile]: secondKey.allowed, [registryFile]: writerRegistry(other.fingerprint),
+      [fileOf(selfOnly)]: selfOnly }, /signature from the preceding signer set/);
+  await t.test("MA24 old-key authorization plus new-key self-registration validates in a rotation commit", async () => {
+    write(signerFile, secondKey.allowed);
+    write(registryFile, writerRegistry(other.fingerprint));
+    write(ledgerEventPath(secondKey.authorization), secondKey.authorization);
+    write(ledgerEventPath(secondKey.selfRegistration), secondKey.selfRegistration);
+    commit("authorized two-signature rotation that removes K1");
+    try { await validate(root, opening); }
+    finally { git("checkout", "--quiet", "--detach", enrolled); }
+  });
+
+  const thirdKey = rotation(third);
+  await t.test("MA7 reject a real K3 signature claiming the enrolled K1 fingerprint", async () => {
+    write(signerFile, thirdKey.allowed);
+    write(registryFile, writerRegistry(signer.fingerprint, third.fingerprint));
+    write(ledgerEventPath(thirdKey.authorization), thirdKey.authorization);
+    write(ledgerEventPath(thirdKey.selfRegistration), thirdKey.selfRegistration);
+    const twoKeys = commit("independently enroll K3 alongside K1");
+    try {
+      const genuine = third.sign(event(5000, "A2", "011", receiptHash(thirdKey.selfRegistration)));
+      const wrongFingerprint = { ...genuine, human_attestation: {
+        ...genuine.human_attestation, signer_key_fingerprint: signer.fingerprint,
+      } };
+      const file = fileOf(genuine);
+      write(file, genuine);
+      try {
+        await validate(root, twoKeys);
+        write(file, wrongFingerprint);
+        await assert.rejects(validate(root, twoKeys), /Invalid SSH attestation/);
+      } finally {
+        fs.unlinkSync(absolute(file));
+      }
+    } finally {
+      git("checkout", "--quiet", "--detach", enrolled);
+    }
+  });
+
+  const anchor = signer.sign(event(10000, "A2", "007", receiptHash(registration)));
+  const anchorMirror = mirror(anchor);
+  write(ledgerEventPath(anchor), anchor);
+  write(mirrorFile, anchorMirror);
+  const anchored = commit("A2 signed 007 and its mirror appear atomically");
+  await t.test("D-P1 valid mirror derived from the A2 signed 007", () => validate(root, opening));
+  const duplicate = signer.sign(event(10050, "A2", "007", receiptHash(anchor)));
+  await scenario("MA22 reject a second signed A2 acceptance anchor", { [fileOf(duplicate)]: duplicate },
+    /A2 acceptance anchor requires a unique signed control-thread 007/);
+
+  const backdated = event(9000, "A1", "011", receiptHash(w1));
+  await t.test("W-back rejects a committed post-anchor receipt even with a W1 timestamp", async () => {
+    write(ledgerEventPath(backdated), backdated);
+    commit("backdate an unsigned receipt after the committed anchor");
+    try {
+      for (const comparison of [opening, anchored])
+        await assert.rejects(validate(root, comparison), /Unsigned governed receipt introduced at or after the committed A2 anchor/);
+    } finally {
+      git("checkout", "--quiet", "--detach", anchored);
+    }
+  });
+  await t.test("W-back applies at the anchor commit, preserving the uncommitted projection", async () => {
+    git("checkout", "--quiet", "--detach", enrolled);
+    write(ledgerEventPath(anchor), anchor);
+    write(mirrorFile, anchorMirror);
+    write(ledgerEventPath(backdated), backdated);
+    try {
+      await validate(root, opening);
+      commit("backdated receipt committed alongside the anchor");
+      await assert.rejects(validate(root, opening), /Unsigned governed receipt introduced at or after the committed A2 anchor/);
+    } finally {
+      git("checkout", "--quiet", "--detach", anchored);
+    }
+  });
+  await scenario("D-N1 altered mirror value", { [mirrorFile]: { ...anchorMirror, effective_from_utc: stamp(9999) } }, /mirror mismatch/);
+  await scenario("D-N1 extra commit pointer is forbidden", { [mirrorFile]: { ...anchorMirror, commit: opening } }, /mirror mismatch/);
+  await scenario("D-N1 duplicate mirror keys are rejected", {
+    [mirrorFile]: JSON.stringify(anchorMirror).replace("{", '{"derivation":"A2_007",'),
+  }, /Malformed identity JSON/);
+  await scenario("D-N7 a real 007 outside A2 cannot govern the mirror", { [mirrorFile]: mirror(w1) }, /mirror mismatch/);
+  await scenario("D-N10 accepted A2 requires a mirror", { [mirrorFile]: null }, /Missing attestation-effective mirror/);
+  const unsigned = event(10100, "A2", "011", receiptHash(anchor));
+  await scenario("W2 rejects unsigned scoped receipts", { [fileOf(unsigned)]: unsigned }, /requires human_attestation/);
+  const signed = signer.sign(unsigned);
+  await scenario("W2 accepts a signed scoped receipt", { [ledgerEventPath(signed)]: signed });
+
+  async function withAnchoredComparisonBase(backdatedReceipt, verify) {
+    const anchorFile = ledgerEventPath(anchor);
+    const backdatedFile = ledgerEventPath(backdatedReceipt);
+    try {
+      // The two histories enroll the same key and receipt bytes independently.
+      // The side commits them together with the anchor and its mirror.
+      git("checkout", "--quiet", "--detach", beforeEnrollment);
+      write(signerFile, signer.allowed);
+      write(registryFile, writerRegistry(signer.fingerprint));
+      write(ledgerEventPath(registration), registration);
+      write(anchorFile, anchor);
+      write(mirrorFile, anchorMirror);
+      const side = commit("side branch atomically enrolls and anchors A2");
+      assert.equal(git("ls-tree", "--name-only", side, "--", backdatedFile), "");
+
+      git("checkout", "--quiet", "--detach", enrolled);
+      write(backdatedFile, backdatedReceipt);
+      const firstParent = commit("first parent adds the pre-anchor timestamp receipt");
+      assert.equal(git("ls-tree", "--name-only", firstParent, "--", anchorFile), "");
+      git("merge", "--quiet", "--no-ff", "--no-edit", side);
+      assert.equal(git("show", "-s", "--format=%P", "HEAD"), firstParent + " " + side);
+      await verify(side);
+    } finally {
+      git("checkout", "--quiet", "--detach", anchored);
+    }
+  }
+
+  await t.test("SI2-f rejects a backdated unsigned receipt absent from the anchored second-parent base", async () => {
+    await withAnchoredComparisonBase(backdated, async side => {
+      // The first-parent check alone accepts this history. The chosen base must reject it.
+      await validate(root, opening);
+      await assert.rejects(validate(root, side), /Unsigned W1 receipt is absent from the anchored comparison base/);
+    });
+  });
+  await t.test("SI2-g accepts a signed backdated receipt with the anchored second-parent base", async () => {
+    await withAnchoredComparisonBase(signer.sign(backdated), side => validate(root, side));
+  });
+
+  function earlier(offset, effective, previous = anchor) {
+    return signer.sign({ ...event(offset, "A2", "005", receiptHash(previous)),
+      attestation_effective_move: { effective_from_utc: stamp(effective) } });
+  }
+  const late = earlier(11000, 10500);
+  await scenario("D-N2 an anchor move cannot move forward",
+    { [fileOf(late)]: late, [mirrorFile]: mirror(late, true) }, /must move the anchor earlier/);
+  const crossing = earlier(11000, 1000);
+  await scenario("D-N3 a move cannot cross the committed unsigned W1 acceptance",
+    { [fileOf(crossing)]: crossing, [mirrorFile]: mirror(crossing, true) }, /crosses a committed unsigned receipt/);
+  const move = earlier(11000, 8000);
+  const { human_attestation: omitted, ...unsignedMove } = move;
+  await scenario("D-N4 unsigned move is rejected", { [fileOf(unsignedMove)]: unsignedMove }, /Earlier-move 005 must be signed/);
+  await scenario("D-N4 a different real signature cannot sign a move",
+    { [fileOf(move)]: { ...move, human_attestation: { ...move.human_attestation, signature: anchor.human_attestation.signature } } },
+    /Invalid SSH attestation/);
+  for (const malformed of [{}, { effective_from_utc: "invalid" }, { effective_from_utc: stamp(8000), extra: true }]) {
+    await scenario("D-N5 malformed move " + JSON.stringify(malformed), {
+      [fileOf(move)]: signer.sign({ ...unsignedMove, attestation_effective_move: malformed }),
+    }, /attestation_effective_move/);
+  }
+  await scenario("D-N6 stale 007 mirror after a valid move", { [fileOf(move)]: move }, /mirror mismatch/);
+  write(ledgerEventPath(move), move);
+  write(mirrorFile, mirror(move, true));
+  commit("first signed earlier move");
+  await t.test("D-P2 valid earlier move supersedes the A2 007", () => validate(root, opening));
+  const move2 = earlier(12000, 6000, move);
+  write(ledgerEventPath(move2), move2);
+  write(mirrorFile, mirror(move2, true));
+  const moved = commit("second signed earlier move");
+  await t.test("D-P3 the last valid move wins", () => validate(root, opening));
+  await t.test("a later correction cannot hide a mismatched historic mirror", async () => {
+    write(mirrorFile, anchorMirror);
+    commit("historic mirror mismatch");
+    write(mirrorFile, mirror(move2, true));
+    commit("restore mirror bytes");
+    try { await assert.rejects(validate(root, opening), /mirror mismatch/); }
+    finally { git("checkout", "--quiet", "--detach", moved); }
+  });
+  await t.test("A2 007 and mirror cannot be split into two Git commits", async () => {
+    git("checkout", "--quiet", "--detach", enrolled);
+    write(ledgerEventPath(anchor), anchor);
+    commit("incomplete anchor commit");
+    write(mirrorFile, anchorMirror);
+    commit("late mirror");
+    try { await assert.rejects(validate(root, opening), /Missing attestation-effective mirror/); }
+    finally { git("checkout", "--quiet", "--detach", anchored); }
+  });
+});
+
+test("A2 registry assigns writer seats and rejects role, model, operator and address-only claims", () => {
+  const registry = readWriterRegistry(repo);
+  const actor = "JAI::DEV::BUILDER::GPT-6:HIGH::2026:12:03:01::OPEN";
+  assert.equal(registryWriterContext(registry, "builder", "ChatGPT / Codex", actor).actorId, actor);
+  assert.throws(() => assertWriterIdentity({ actor_id: actor, writer_role: "builder",
+    receipt_class: "B9-CLASS-004 / DELIVERY_RECEIPT" }), /Invalid writer seat/);
+  const title = "JAI::DEV::BUILDER::2026:12:03:01::OPEN";
+  assert.throws(() => registryWriterContext(registry, "builder", "ChatGPT / Codex", title), /model family/);
+  assert.throws(() => registryWriterContext(registry, "builder", "ChatGPT / Codex", actor.replace("GPT-6", "CLAUDE")), /model family/);
+  for (const principal of ["Claude", "JAI::DEV::OPERATOR", "ARCHITECT:SUPPORT", "JAI::COUNCIL::VERIFIER:AUDITOR",
+    "JAI::AGENT::ATLAS"]) assert.throws(() => registryWriterContext(registry, "builder", principal, actor), /Unregistered writer/);
+});
+
+test("A2 tool capability and seat CLI cannot bypass verification or emit control-thread receipts", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jai-keygen-path-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const validator = path.join(repo, "portal/scripts/validate-package-format-2.mjs");
+  const cli = path.join(repo, "portal/scripts/jai-receipt.mjs");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+  const missing = spawnSync(process.execPath, [validator, "--base-sha", baseline], {
+    cwd: root, env: { ...env, PATH: root }, encoding: "utf8",
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /ssh-keygen is required/);
+  // Launch a real broken stub via a child-only preload. This also works on Windows,
+  // where spawnSync cannot execute a shell-script shim as the ssh-keygen executable.
+  const stub = path.join(root, "broken-ssh-keygen.cjs");
+  const calls = path.join(root, "stub-calls");
+  const preload = path.join(root, "broken-tool-preload.cjs");
+  fs.writeFileSync(stub, 'require("node:fs").appendFileSync(process.argv[2], "called\\n"); process.exit(0);\n');
+  fs.writeFileSync(preload, [
+    'const child = require("node:child_process");',
+    'const launch = child.spawnSync;',
+    'child.spawnSync = (command, args, options) => command === "ssh-keygen"',
+    '  ? launch(process.execPath, [' + JSON.stringify(stub) + ', ' + JSON.stringify(calls) + '], options)',
+    '  : launch(command, args, options);',
+    'require("node:module").syncBuiltinESMExports();',
+  ].join("\n"));
+  const w1Head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  const broken = spawnSync(process.execPath, ["--require", preload, validator, "--base-sha", w1Head], {
+    cwd: repo, encoding: "utf8",
+  });
+  assert.equal(fs.readFileSync(calls, "utf8"), "called\ncalled\n");
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stderr, /ssh-keygen is required \(OpenSSH >= 8\.2\)/);
+  const implementation = fs.readFileSync(validator, "utf8");
+  assert.doesNotMatch(implementation, /(?:skip|bypass|disable)[_-]?(?:ssh|attest)|--(?:no|skip)-(?:ssh|attest)/i);
+  const denied = spawnSync(process.execPath, [cli, "append", "unused", "unused", baseline, baseline,
+    "control-thread", "Jerry Ingram", "Jerry Ingram", "unused.json"], { cwd: root, encoding: "utf8" });
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /only builder and verifier/);
+  const event = { hello: "hash fixture" };
+  const file = path.join(root, "draft.json");
+  fs.writeFileSync(file, JSON.stringify({ ...event, human_attestation: { old: true } }));
+  const hash = execFileSync(process.execPath, [cli, "hash", file], { cwd: root, encoding: "utf8" }).trim();
+  assert.equal(hash, receiptHash(event));
 });

@@ -1,0 +1,230 @@
+{
+  "version": "jai.handle-conformance.v0",
+  "vectors": [
+    {
+      "input": "JAI::DEV::BUILDER",
+      "tier": "SHORT"
+    },
+    {
+      "input": "JAI::DEV::VERIFIER",
+      "tier": "SHORT"
+    },
+    {
+      "input": "JAI::DOCS::LIBRARIAN",
+      "tier": "SHORT"
+    },
+    {
+      "input": "JAI::AGENT::ATLAS",
+      "tier": "SHORT"
+    },
+    {
+      "input": "JAI::SECURITY::AUDITOR",
+      "tier": "SHORT"
+    },
+    {
+      "input": "ACME::TENANT::WRITER",
+      "tier": "SHORT"
+    },
+    {
+      "input": "ATLAS::DEV::BUILDER",
+      "tier": "SHORT"
+    },
+    {
+      "input": "JAI::CONTROL_THREAD::OPERATOR",
+      "tier": "SHORT"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::OPEN",
+      "tier": "THREAD_TITLE"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::CLOSED",
+      "tier": "THREAD_TITLE"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::DRAFT",
+      "tier": "THREAD_TITLE"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::PAUSED",
+      "tier": "THREAD_TITLE"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::SUPERSEDED",
+      "tier": "THREAD_TITLE"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::ARCHIVED",
+      "tier": "THREAD_TITLE"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:INSTANT::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:LOW::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:MEDIUM::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:HIGH::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:XHIGH::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:MAX::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:ADAPTIVE::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:MULTI::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:UNSPEC::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6.2:UNKNOWN::2000:02:29:99::OPEN",
+      "tier": "EPOCH"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6:HIGH::2024:02:29:01:02::OPEN",
+      "tier": "EPOCH",
+      "seqMode": "dual_seq_candidate"
+    },
+    {
+      "input": "",
+      "error": "NOT_A_STRING"
+    },
+    {
+      "input": null,
+      "error": "NOT_A_STRING"
+    },
+    {
+      "input": "CONTROL_THREAD",
+      "error": "NOT_A_HANDLE"
+    },
+    {
+      "input": "JAI|DEV|BUILDER",
+      "error": "PIPE_BANNED"
+    },
+    {
+      "input": "JAI::DEV::BUILDER\n",
+      "error": "ILLEGAL_CHAR"
+    },
+    {
+      "input": "JAI::DÉV::BUILDER",
+      "error": "ILLEGAL_CHAR"
+    },
+    {
+      "input": "JAI::::BUILDER",
+      "error": "EMPTY_BLOCK"
+    },
+    {
+      "input": "JAI::DEV",
+      "error": "BLOCK_COUNT"
+    },
+    {
+      "input": "JAI::dev::BUILDER",
+      "error": "TOKEN"
+    },
+    {
+      "input": "JAI::7DEV::BUILDER",
+      "error": "TOKEN"
+    },
+    {
+      "input": "TEST::DEV::BUILDER",
+      "error": "ROOT_RESERVED"
+    },
+    {
+      "input": "JAI::DEV::SENTINEL",
+      "error": "CATALOG_COLLISION"
+    },
+    {
+      "input": "JAI::AGENT::NEXUS",
+      "error": "CATALOG_COLLISION"
+    },
+    {
+      "input": "JAI::UNREGISTERED::BUILDER",
+      "error": "CATALOG"
+    },
+    {
+      "input": "JAI::DEV::ATLAS",
+      "error": "CATALOG"
+    },
+    {
+      "input": "JAI::AGENT::BUILDER",
+      "error": "CATALOG"
+    },
+    {
+      "input": "ACME::AGENT::BUILDER",
+      "error": "CATALOG"
+    },
+    {
+      "input": "JAI::DEV::BUILDER:EXTRA",
+      "error": "C_NOT_ADOPTED"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01:OPEN",
+      "error": "A2_NOT_ADOPTED"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::1900:02:29:01::OPEN",
+      "error": "DATE_INVALID"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::0000:02:29:01::OPEN",
+      "error": "DATE_INVALID"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:30:01::OPEN",
+      "error": "DATE_INVALID"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:00::OPEN",
+      "error": "SEQ_INVALID"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:1::OPEN",
+      "error": "SEQ_INVALID"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:100::OPEN",
+      "error": "SEQ_INVALID"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::2024:02:29:01::DONE",
+      "error": "STATUS_UNKNOWN"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::6GPT:HIGH::2024:02:29:01::OPEN",
+      "error": "MODEL_SLUG"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT_6:HIGH::2024:02:29:01::OPEN",
+      "error": "MODEL_SLUG"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6:EXTRA::2024:02:29:01::OPEN",
+      "error": "REASONING_UNKNOWN"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6:HIGH:MORE::2024:02:29:01::OPEN",
+      "error": "ENGINE_FORM"
+    },
+    {
+      "input": "JAI::DEV::BUILDER::GPT-6:HIGH::2024:02:29:01:02::OPEN",
+      "error": "TEMPORAL_FORM"
+    }
+  ]
+}

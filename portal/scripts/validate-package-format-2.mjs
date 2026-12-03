@@ -1,18 +1,22 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { isScalar, parseDocument } from "yaml";
+import { isAddressOnly, parseJaiAddress, sessionModel } from "./lib/jai-handle.mjs";
 import { HISTORICAL_TREE, verifyHistoricalMotions } from "./build-motion-snapshot.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BASELINE = "2a6fbfc7828e20c41fb4fcc8d0ff949b4f62aab8";
 const SCHEMA = ".nexus/context/package-format-2.schema.json";
 const SCHEMA_21 = ".nexus/context/package-format-2-1.schema.json";
+const P3_OPENING = "f224f197b065ea6d734ffd0f34ae0cceeb0336be";
+const FORMAT_21_BLOB = "1889c37c833523e415fa10e79096eacf6bbfd5ee";
 const kinds20 = ["corpus", "motion", "amendment", "program", "batches", "lane_contract", "lane_estimate", "ledger_event", "conjecture"];
 const kinds21 = [...kinds20, "lane_lineage"];
 const P3_SLUG = "jai-founder-developer-workflow-pilot-v0";
@@ -193,11 +197,11 @@ function canonicalPath(doc) {
 }
 
 // The writer must validate every identity before using it as a Git path.
-function loadSchemas(root) {
+function loadSchemas(root, historicOpening = false) {
   const ajv = new Ajv2020({ strict: true, ownProperties: true });
   addFormats(ajv);
-  function load(file, version, kinds) {
-    const schema = readRecord(root, file);
+  function load(file, version, kinds, sourceRoot = root) {
+    const schema = readRecord(sourceRoot, file);
     const id = "urn:jai-nexus:package-format:2:" + version;
     requireThat(schema?.$id === id && schema.oneOf?.length === kinds.length &&
       kinds.every(kind => schema.oneOf.some(branch => branch.$ref === "#/$defs/" + kind) &&
@@ -207,7 +211,12 @@ function loadSchemas(root) {
   }
   const v20 = load(SCHEMA, "v0", kinds20);
   // Receipt consumers can replay a legacy checkout that predates the 2.1 file.
-  const v21 = fs.existsSync(path.join(root, SCHEMA_21)) ? load(SCHEMA_21, "v1", kinds21) : null;
+  const source21 = historicOpening ? ROOT : root;
+  if (historicOpening) {
+    requireThat(git(ROOT, "hash-object", "--", SCHEMA_21).trim() === FORMAT_21_BLOB,
+      "Historic P3 opening replay requires the pinned 2.1 schema");
+  }
+  const v21 = fs.existsSync(path.join(source21, SCHEMA_21)) ? load(SCHEMA_21, "v1", kinds21, source21) : null;
   return { ajv, v20, v21 };
 }
 
@@ -282,19 +291,7 @@ export function receiptHash(event) {
 
 // Actor strings label observations. Authentication and human acceptance are external.
 export function parseSessionId(id) {
-  const parts = typeof id === "string" ? id.split("::") : [];
-  const [prefix, plane, role, model, effort, instance] = parts;
-  const token = /^[A-Z0-9]+(?:[._-][A-Z0-9]+)*$/;
-  requireThat(prefix === "JAI" && [3, 6].includes(parts.length) &&
-    /^[A-Z][A-Z0-9_]*$/.test(plane) && /^[A-Z][A-Z0-9_]*$/.test(role), "Invalid positional JAI seat");
-  const seat = parts.slice(0, 3).join("::");
-  if (parts.length === 3) return { seat, session: false, declared: false };
-  requireThat(token.test(model) && token.test(effort) && /^\d{4}-\d{2}-\d{2}(?:\.\d{2})?$/.test(instance),
-    "Invalid positional JAI session");
-  const date = instance.slice(0, 10);
-  const time = Date.parse(date + "T00:00:00Z");
-  requireThat(Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date, "Invalid session date");
-  return { seat, session: true, declared: !parts.includes("UNDECLARED") };
+  return parseJaiAddress(id);
 }
 
 const writerSeats = new Map([
@@ -303,10 +300,7 @@ const writerSeats = new Map([
 ]);
 
 function assertWriterIsNotAddressOnly(identity, context) {
-  const seat = identity.trim().toUpperCase();
-  requireThat(seat !== "VERIFIER:AUDITOR" && seat !== "ARCHITECT:SUPPORT" &&
-    !seat.startsWith("JAI::COUNCIL::") && seat !== "JAI::AGENT::ATLAS" && !seat.startsWith("JAI::AGENT::ATLAS::"),
-  "Address-only seat cannot act as a writer or signer: " + context);
+  requireThat(!isAddressOnly(identity), "Address-only seat cannot act as a writer or signer: " + context);
 }
 
 export function assertAttestationScope(event, effectiveFromUtc) {
@@ -336,16 +330,329 @@ export function assertWriterIdentity(event) {
   }
   requireThat(!event.receipt_class.startsWith("B9-CLASS-007"), "Human control principal required");
   const actor = parseSessionId(event.actor_id);
-  requireThat(actor.session && actor.seat === writerSeats.get(event.writer_role), "Invalid writer seat: " + event.actor_id);
+  const model = sessionModel(event.actor_id);
+  const legacyForm = !event.actor_id.split("::")[3]?.includes(":");
+  requireThat(actor.session && model && actor.seat === writerSeats.get(event.writer_role) &&
+    (usesFormat21(event) || legacyForm), "Invalid writer seat: " + event.actor_id);
 }
 
 // Classify the session's model field independently of the contract principal's name.
 function modelFamily(actorId) {
-  const model = actorId.split("::")[3];
+  const model = sessionModel(actorId) ?? "";
   if (/^(?:OPENAI|GPT|CHATGPT|CODEX|ASTRA|O[134])(?:[._-]|$)/.test(model)) return "OpenAI";
   if (/^(?:ANTHROPIC|CLAUDE|OPUS|SONNET|HAIKU|FABLE)(?:[._-]|$)/.test(model)) return "Anthropic";
   if (/^(?:GOOGLE|GEMINI)(?:[._-]|$)/.test(model)) return "Google";
   return undefined;
+}
+
+const REGISTRY = "config/identity/writer-identity-registry-v0.json";
+const ALLOWED_SIGNERS = "config/identity/allowed_signers";
+const ATTESTATION_MIRROR = "config/identity/attestation-effective.json";
+const CONTROL_PRINCIPAL = "Jerry Ingram";
+const P3_IDENTITY_PATH = "corpus-v1/motion-0248/" + P3_SLUG;
+const fingerprintPattern = /^SHA256:[A-Za-z0-9+/]{43}$/;
+
+function distinctStrings(value) {
+  return Array.isArray(value) && value.every(item => typeof item === "string" && item.length > 0) &&
+    new Set(value).size === value.length;
+}
+
+function parseIdentityJson(raw, file) {
+  const data = JSON.parse(raw);
+  const parsed = parseDocument(raw, { schema: "core", uniqueKeys: true, stringKeys: true });
+  requireThat(!parsed.errors.length && !parsed.warnings.length, "Malformed identity JSON: " + file);
+  return data;
+}
+
+function decodeRegistry(raw) {
+  const registry = parseIdentityJson(raw, REGISTRY);
+  requireThat(registry?.version === "jai.writer-identity-registry.v0" &&
+    Array.isArray(registry.principals) && Array.isArray(registry.address_only), "Invalid writer identity registry");
+  const entries = new Map();
+  for (const entry of registry.principals) {
+    requireThat(typeof entry?.principal_id === "string" && entry.principal_id.length > 0 &&
+      entry.authority_granted === false && distinctStrings(entry.allowed_roles) && distinctStrings(entry.seats) &&
+      !isAddressOnly(entry.principal_id) && entry.seats.every(seat => !isAddressOnly(seat)), "Invalid writer registry principal");
+    if (entry.kind === "human") {
+      requireThat(entry.principal_id === CONTROL_PRINCIPAL && entry.model_family === null &&
+        canonicalJson(entry.allowed_roles) === '["control-thread"]' && canonicalJson(entry.seats) === '["CONTROL_THREAD"]' &&
+        distinctStrings(entry.signer_fingerprints) && entry.signer_fingerprints.every(value => fingerprintPattern.test(value)),
+      "Invalid control-thread registry entry");
+    } else {
+      requireThat(entry.kind === "agent" && !Object.hasOwn(entry, "signer_fingerprints") &&
+        entry.allowed_roles.every(role => writerSeats.has(role) && entry.seats.includes(writerSeats.get(role))) &&
+        (entry.allowed_roles.length ? ["OpenAI", "Anthropic", "Google"].includes(entry.model_family) : entry.model_family === null),
+      "Invalid agent registry entry");
+    }
+    unique(entries, entry.principal_id, entry);
+  }
+  requireThat(entries.has(CONTROL_PRINCIPAL) && entries.get("JAI::DEV::OPERATOR")?.allowed_roles.length === 0,
+    "Registry lacks control-thread or operator policy");
+  const addressSeats = registry.address_only.map(entry => {
+    requireThat(entry?.address_only === true && entry.authority_granted === false && isAddressOnly(entry.seat),
+      "Invalid address-only identity registry entry");
+    return entry.seat;
+  });
+  requireThat(distinctStrings(addressSeats) &&
+    ["VERIFIER:AUDITOR", "ARCHITECT:SUPPORT", "JAI::COUNCIL::VERIFIER:AUDITOR", "JAI::COUNCIL::ARCHITECT:SUPPORT",
+      "JAI::COUNCIL::*", "JAI::AGENT::ATLAS"].every(seat => addressSeats.includes(seat)), "Missing address-only registry seats");
+  return entries;
+}
+
+function optionalRecord(root, file) {
+  const filename = path.join(root, file);
+  try {
+    requireThat(fs.lstatSync(path.join(root, "config")).isDirectory() &&
+      fs.lstatSync(path.join(root, "config/identity")).isDirectory() &&
+      fs.lstatSync(filename).isFile(), "Invalid identity file or directory: " + file);
+    return fs.readFileSync(filename, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export function readWriterRegistry(root = ROOT) {
+  const raw = optionalRecord(root, REGISTRY);
+  if (raw !== null) return decodeRegistry(raw);
+  requireThat(path.resolve(root) !== path.resolve(ROOT) &&
+    !git(root, "log", "-1", "--format=%H", "HEAD", "--", REGISTRY).trim(), "Writer identity registry is missing");
+  return null;
+}
+
+export function readWriterRegistryAt(root, commit) {
+  requireThat(HEX_SHA.test(commit), "Registry requires a pinned base commit");
+  return decodeRegistry(git(root, "show", commit + ":" + REGISTRY));
+}
+
+function registeredWriter(registry, role, principalId) {
+  const entry = registry.get(principalId);
+  requireThat(entry?.allowed_roles.includes(role) && !isAddressOnly(principalId),
+    "Unregistered writer principal or role: " + principalId + " / " + role);
+  return entry;
+}
+
+export function registryWriterContext(registry, role, principalId, actorId) {
+  const entry = registeredWriter(registry, role, principalId);
+  assertWriterIsNotAddressOnly(actorId, actorId);
+  if (role === "control-thread") {
+    requireThat(actorId === principalId && entry.kind === "human", "Expected the registered human principal");
+  } else {
+    const address = parseSessionId(actorId);
+    requireThat(address.session && entry.kind === "agent" && entry.seats.includes(address.seat) &&
+      address.seat === writerSeats.get(role) && modelFamily(actorId) === entry.model_family,
+    "Actor must use its registered writer seat and model family: " + actorId);
+  }
+  return { role, principalId, actorId };
+}
+
+function runSshKeygen(args, input) {
+  const result = spawnSync("ssh-keygen", args, {
+    input, encoding: "utf8", timeout: 10000, windowsHide: true, maxBuffer: 1024 * 1024,
+  });
+  requireThat(!result.error && !result.signal && Number.isInteger(result.status),
+    "ssh-keygen is required (OpenSSH >= 8.2): " + (result.error?.code ?? result.signal ?? "no status"));
+  return result;
+}
+
+function requireSshKeygen() {
+  const help = runSshKeygen(["-?"]);
+  const unknown = runSshKeygen(["-Y", "jai-capability-probe"]);
+  requireThat(/-Y sign\b/.test(help.stderr + help.stdout) && /-Y verify\b/.test(help.stderr + help.stdout) &&
+    /Unsupported operation for -Y/.test(unknown.stderr + unknown.stdout), "ssh-keygen is required (OpenSSH >= 8.2)");
+}
+
+function sha256(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+function signerKeys(raw) {
+  const result = new Map();
+  if (raw === null) return result;
+  requireThat(!/[^\x09\x0a\x0d\x20-\x7e]/.test(raw), "Invalid allowed_signers encoding");
+  for (const line of raw.split(/\r?\n/).map(value => value.trim())) {
+    if (!line || line.startsWith("#")) continue;
+    const parsed = /^"Jerry Ingram"[ \t]+(?:namespaces="jai-receipt-v1"[ \t]+)?((?:sk-)?ssh-ed25519(?:@openssh\.com)?)[ \t]+([A-Za-z0-9+/]+={0,2})(?:[ \t]+.*)?$/.exec(line);
+    requireThat(parsed && ["ssh-ed25519", "sk-ssh-ed25519@openssh.com"].includes(parsed[1]), "Invalid allowed_signers entry");
+    const blob = Buffer.from(parsed[2], "base64");
+    requireThat(blob.toString("base64") === parsed[2] && blob.length >= 4 &&
+      blob.readUInt32BE(0) === parsed[1].length && blob.subarray(4, 4 + parsed[1].length).toString() === parsed[1],
+    "Invalid allowed_signers public key encoding");
+    const fingerprint = "SHA256:" + createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
+    unique(result, fingerprint, line);
+  }
+  requireThat(result.size > 0, "allowed_signers has no registered keys");
+  return result;
+}
+
+function verifySshAttestation(doc, keys, file) {
+  const { human_attestation: attestation, ...payload } = doc;
+  requireThat(attestation.signer_principal === CONTROL_PRINCIPAL &&
+    attestation.attested_payload_hash === receiptHash(payload), "Attestation signer or payload hash mismatch: " + file);
+  const signer = keys.get(attestation.signer_key_fingerprint);
+  requireThat(signer, "Attestation fingerprint is absent from allowed_signers: " + file);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jai-attestation-"));
+  try {
+    const signature = path.join(tmp, "receipt.sig");
+    const trusted = path.join(tmp, "signers");
+    fs.writeFileSync(signature, attestation.signature, { flag: "wx" });
+    // Verify against exactly the row for the declared fingerprint.
+    fs.writeFileSync(trusted, signer + "\n", { flag: "wx" });
+    const result = runSshKeygen(["-Y", "verify", "-f", trusted, "-I", CONTROL_PRINCIPAL, "-n", "jai-receipt-v1",
+      "-s", signature], attestation.attested_payload_hash);
+    requireThat(result.status === 0, "Invalid SSH attestation: " + file);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function classOf(event) {
+  return event.receipt_class?.slice(9, 12);
+}
+
+function governedControl(event) {
+  return event.writer_role === "control-thread" && SCOPED_RECEIPTS.has(classOf(event));
+}
+
+function mirrorFor(record, derivation, timestamp) {
+  return { effective_from_utc: timestamp, derivation, governing_receipt: {
+    class: classOf(record.doc), stream_path: record.file, ulid: record.doc.event_id, receipt_hash: receiptHash(record.doc),
+  } };
+}
+
+function snapshotRows(root, rev, paths) {
+  return new Map(splitPaths(git(root, "ls-tree", "-r", "-z", rev, "--", ...paths)).map(row => {
+    const [metadata, file] = row.split("\t");
+    const [mode, type, blob] = metadata.split(" ");
+    requireThat(type === "blob" && (mode === "100644" || mode === "100755"), "Invalid attestation history file: " + file);
+    return [file, blob];
+  }));
+}
+
+function verifyAttestationHistory(root, events, lineages, registry, comparison) {
+  const material = [ALLOWED_SIGNERS, ATTESTATION_MIRROR, REGISTRY];
+  const identityPaths = [ALLOWED_SIGNERS, ATTESTATION_MIRROR];
+  const records = new Map([...events.filter(usesFormat21), ...lineages.values()].map(doc =>
+    [canonicalPath(doc), doc]));
+  const current = material.map(file => optionalRecord(root, file));
+  for (const doc of records.values())
+    requireThat(!(doc.evidence ?? []).some(ref => ref.path === ATTESTATION_MIRROR), "A receipt cannot cite the attestation mirror");
+  const hasAttestation = [...records.values()].some(doc => doc.human_attestation || doc.attestation_effective_move ||
+    doc.allowed_signers_sha256 || (doc.lane_coordinate === "A2" && doc.lane_status === "ACCEPTED" && classOf(doc) === "007"));
+  const touched = git(root, "log", "-1", "--format=%H", "HEAD", "--", ...identityPaths).trim();
+  if (current[0] === null && current[1] === null && !hasAttestation && !touched) {
+    requireThat(!registry?.get(CONTROL_PRINCIPAL).signer_fingerprints.length, "Registry fingerprints require allowed_signers enrollment");
+    return null;
+  }
+
+  const ledgerPath = LEDGER + P3_IDENTITY_PATH;
+  const watched = [...material, ledgerPath, PROGRAMS + P3_IDENTITY_PATH + "/lanes"];
+  const history = git(root, "log", "--first-parent", "--full-history", "--reverse", "--format=%H", "HEAD", "--", ...watched)
+    .trim().split("\n").filter(Boolean);
+  const finalBlobs = new Map([...records.keys()].map(file => [file, git(root, "hash-object", "--", file).trim()]));
+  const seen = new Set(), enrolled = new Set();
+  let keys = new Map(), digest = null, anchor = null, lastMove = null, fallback = null, unsignedThrough = null;
+  let committedAnchor = false;
+  const blobs = new Map();
+  const readBlob = oid => {
+    if (!oid) return null;
+    if (!blobs.has(oid)) blobs.set(oid, git(root, "cat-file", "blob", oid));
+    return blobs.get(oid);
+  };
+
+  function verifySnapshot(files, keysText, mirrorText, registryEntries, committed) {
+    const newItems = [];
+    const filesNow = new Set(files);
+    for (const file of seen) requireThat(filesNow.has(file), "Attestation history removed a ledger or lineage record: " + file);
+    for (const file of files) {
+      if (!seen.has(file)) newItems.push({ file, doc: records.get(file) });
+    }
+    const newKeys = signerKeys(keysText);
+    const newDigest = keysText === null ? null : sha256(keysText);
+    const changed = digest !== newDigest;
+    requireThat(digest === null || newDigest !== null, "allowed_signers was removed");
+    const registrations = new Set();
+
+    for (const item of newItems) {
+      const { doc, file } = item;
+      if (doc.human_attestation) {
+        const registration = doc.allowed_signers_sha256 !== undefined;
+        const verificationKeys = registration ? new Map([...keys, ...newKeys]) : newKeys;
+        requireThat(newKeys.size > 0, "Attestation requires allowed_signers: " + file);
+        verifySshAttestation(doc, verificationKeys, file);
+      }
+      if (doc.allowed_signers_sha256 !== undefined) {
+        requireThat(doc.human_attestation && doc.allowed_signers_sha256 === newDigest && classOf(doc) === "005",
+          "allowed_signers hash needs a signed control-thread key-registration 005: " + file);
+        registrations.add(doc.human_attestation.signer_key_fingerprint);
+      }
+      if (doc.lane_coordinate === "A2" && doc.writer_role === "control-thread" && classOf(doc) === "007" && doc.lane_status === "ACCEPTED") {
+        requireThat(doc.human_attestation && !fallback, "A2 acceptance anchor requires a unique signed control-thread 007");
+        fallback = mirrorFor(item, "A2_007", doc.timestamp);
+        committedAnchor = committed;
+      }
+    }
+
+    if (changed) {
+      requireThat(registrations.size > 0, "allowed_signers change requires a signed 005 carrying its SHA-256");
+      if (digest !== null) requireThat([...registrations].some(fingerprint => keys.has(fingerprint)),
+        "allowed_signers change requires a signature from the preceding signer set");
+    }
+    for (const fingerprint of registrations) enrolled.add(fingerprint);
+    for (const fingerprint of newKeys.keys())
+      requireThat(enrolled.has(fingerprint), "allowed_signers fingerprint has no signed key-registration 005: " + fingerprint);
+    const registered = registryEntries?.get(CONTROL_PRINCIPAL).signer_fingerprints ?? [];
+    requireThat(registered.length === newKeys.size && registered.every(fingerprint => newKeys.has(fingerprint) && enrolled.has(fingerprint)),
+      "Registry signer fingerprints must match enrolled allowed_signers keys");
+    keys = newKeys;
+    digest = newDigest;
+
+    const moves = newItems.filter(item => item.doc.attestation_effective_move)
+      .sort((a, b) => compareText(a.doc.event_id, b.doc.event_id));
+    for (const move of moves) {
+      const { doc, file } = move;
+      requireThat(doc.human_attestation, "Earlier-move 005 must be signed: " + file);
+      requireThat(!lastMove || lastMove < doc.event_id, "Earlier-move 005 is out of ledger order: " + file);
+      const effective = doc.attestation_effective_move.effective_from_utc;
+      const previous = (anchor ?? fallback)?.effective_from_utc;
+      requireThat(previous && effective < previous, "Attestation move must move the anchor earlier: " + file);
+      requireThat(!unsignedThrough || effective > unsignedThrough, "Attestation move crosses a committed unsigned receipt: " + file);
+      anchor = mirrorFor(move, "CT_005_EARLIER_MOVE", effective);
+      lastMove = doc.event_id;
+    }
+    anchor ??= fallback;
+    if (mirrorText === null) requireThat(anchor === null, "Missing attestation-effective mirror");
+    else requireThat(anchor && canonicalJson(parseIdentityJson(mirrorText, ATTESTATION_MIRROR)) === canonicalJson(anchor), "Attestation-effective mirror mismatch");
+    for (const { file, doc } of newItems) {
+      assertAttestationScope(doc, anchor?.effective_from_utc ?? null);
+      if (governedControl(doc) && !doc.human_attestation) {
+        // New files in this snapshot were absent from the preceding committed snapshot.
+        requireThat(!committedAnchor, "Unsigned governed receipt introduced at or after the committed A2 anchor: " + file);
+        if (!unsignedThrough || doc.timestamp > unsignedThrough) unsignedThrough = doc.timestamp;
+      }
+      seen.add(file);
+    }
+  }
+
+  for (const commit of history) {
+    const rows = snapshotRows(root, commit, watched);
+    const files = [...rows.keys()].filter(file => file.startsWith(LEDGER) || file.endsWith("/lineage.yaml"));
+    for (const file of files) requireThat(finalBlobs.get(file) === rows.get(file),
+      "Attestation history changed a ledger or lineage record: " + file);
+    const [historicKeys, historicMirror, historicRegistry] = material.map(file => readBlob(rows.get(file)));
+    verifySnapshot(files, historicKeys, historicMirror, historicRegistry === null ? null : decodeRegistry(historicRegistry), true);
+  }
+  verifySnapshot([...records.keys()], current[0], current[1], registry, false);
+  if (committedAnchor) {
+    const baseRows = snapshotRows(root, comparison, [ledgerPath]);
+    if (baseRows.has(fallback.governing_receipt.stream_path)) {
+      for (const [file, doc] of records) {
+        if (governedControl(doc) && !doc.human_attestation)
+          requireThat(baseRows.get(file) === finalBlobs.get(file), "Unsigned W1 receipt is absent from the anchored comparison base: " + file);
+      }
+    }
+  }
+  return anchor?.effective_from_utc ?? null;
 }
 
 function checkFounderClock(event, file) {
@@ -356,7 +663,7 @@ function checkFounderClock(event, file) {
     Math.abs(activeMinutes - event.observed_founder_minutes) <= 0.000001, "Founder clock minutes mismatch: " + file);
 }
 
-function checkEvents(root, events, contracts, effectiveFromUtc) {
+function checkEvents(root, events, contracts, effectiveFromUtc, registry) {
   const builderFamilies = new Map();
   for (const event of events) {
     if (event.writer_role !== "builder") continue;
@@ -382,6 +689,7 @@ function checkEvents(root, events, contracts, effectiveFromUtc) {
     requireThat(event.writer_role === "control-thread" || event.actor_id !== lane.writers["control-thread"],
       "Agent actor cannot equal the frozen control-thread principal: " + file);
     assertWriterIdentity(event);
+    if (registry && usesFormat21(event)) registryWriterContext(registry, event.writer_role, event.principal_id, event.actor_id);
     if (event.receipt_class.startsWith("B9-CLASS-006")) {
       requireThat(event.writer_role === "verifier" && Object.hasOwn(lane.writers, "builder") &&
         lane.writers.builder !== event.principal_id, "Independent verifier required: " + file);
@@ -460,9 +768,13 @@ function checkScoping(root, doc, sequence) {
 }
 
 export async function validate(root = ROOT, base) {
+  requireSshKeygen();
   const comparison = verifyHistory(root, base);
   const historical = await verifyHistoricalMotions(root);
-  const schemas = loadSchemas(root);
+  // P3-OPEN-2 predates the 2.1 schema file. Replay only that exact opening with A1's pinned schema.
+  const historicOpening = comparison === P3_OPENING && git(root, "rev-parse", "HEAD").trim() === P3_OPENING;
+  const schemas = loadSchemas(root, historicOpening);
+  const registry = readWriterRegistry(root);
   const { ajv } = schemas;
   const docs = [];
   for (const name of discover(root, historical)) {
@@ -500,7 +812,10 @@ export async function validate(root = ROOT, base) {
     }
     if (doc.document_kind === "lane_contract") {
       if (usesFormat21(doc)) {
-        for (const writer of Object.values(doc.writers)) assertWriterIsNotAddressOnly(writer, laneKey(doc));
+        for (const [role, writer] of Object.entries(doc.writers)) {
+          assertWriterIsNotAddressOnly(writer, laneKey(doc));
+          if (registry) registeredWriter(registry, role, writer);
+        }
       }
       unique(contracts, laneKey(doc), doc);
     }
@@ -550,8 +865,8 @@ export async function validate(root = ROOT, base) {
   checkDag(contracts);
   const events = docs.filter(doc => doc.document_kind === "ledger_event");
   checkLaneLineage(root, contracts, batchedLanes, lineages, estimates, events);
-  // A1 starts in W1. A2 supplies the derived UTC anchor from verified receipts.
-  checkEvents(root, events, contracts, null);
+  const effectiveFromUtc = verifyAttestationHistory(root, events, lineages, registry, comparison);
+  checkEvents(root, events, contracts, effectiveFromUtc, registry);
   return { comparison, documents: docs.length, historical: historical.size };
 }
 

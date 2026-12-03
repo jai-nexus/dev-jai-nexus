@@ -83,3 +83,6 @@ dr-snapshot/
 control-plane/
 !portal/src/app/operator/control-plane/
 !portal/src/app/operator/control-plane/**
+
+# Local JAI spool
+.jai-spool/

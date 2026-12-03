@@ -1,0 +1,84 @@
+{
+  "version": "jai.writer-identity-registry.v0",
+  "principals": [
+    {
+      "principal_id": "ChatGPT / Codex",
+      "kind": "agent",
+      "allowed_roles": [
+        "builder"
+      ],
+      "model_family": "OpenAI",
+      "seats": [
+        "JAI::DEV::BUILDER"
+      ],
+      "authority_granted": false
+    },
+    {
+      "principal_id": "Claude",
+      "kind": "agent",
+      "allowed_roles": [
+        "verifier"
+      ],
+      "model_family": "Anthropic",
+      "seats": [
+        "JAI::DEV::VERIFIER"
+      ],
+      "authority_granted": false
+    },
+    {
+      "principal_id": "Jerry Ingram",
+      "kind": "human",
+      "allowed_roles": [
+        "control-thread"
+      ],
+      "model_family": null,
+      "seats": [
+        "CONTROL_THREAD"
+      ],
+      "signer_fingerprints": [],
+      "authority_granted": false
+    },
+    {
+      "principal_id": "JAI::DEV::OPERATOR",
+      "kind": "agent",
+      "allowed_roles": [],
+      "model_family": null,
+      "seats": [
+        "JAI::DEV::OPERATOR"
+      ],
+      "authority_granted": false
+    }
+  ],
+  "address_only": [
+    {
+      "seat": "VERIFIER:AUDITOR",
+      "address_only": true,
+      "authority_granted": false
+    },
+    {
+      "seat": "ARCHITECT:SUPPORT",
+      "address_only": true,
+      "authority_granted": false
+    },
+    {
+      "seat": "JAI::COUNCIL::VERIFIER:AUDITOR",
+      "address_only": true,
+      "authority_granted": false
+    },
+    {
+      "seat": "JAI::COUNCIL::ARCHITECT:SUPPORT",
+      "address_only": true,
+      "authority_granted": false
+    },
+    {
+      "seat": "JAI::COUNCIL::*",
+      "address_only": true,
+      "authority_granted": false
+    },
+    {
+      "seat": "JAI::AGENT::ATLAS",
+      "address_only": true,
+      "authority_granted": false
+    }
+  ]
+}
