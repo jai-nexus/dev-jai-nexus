@@ -1,0 +1,10 @@
+# Frozen prior under control-thread-to-builder-codex-bind-batch-b-2026-12-03
+document_kind: lane_estimate
+package_format: 2
+corpus_id: corpus-v1
+motion_id: motion-0248
+program_code: Q4M12Y26-P3
+program_id: jai-founder-developer-workflow-pilot-v0
+program_slug: jai-founder-developer-workflow-pilot-v0
+lane_coordinate: B1
+prior_estimate_founder_minutes: 60
