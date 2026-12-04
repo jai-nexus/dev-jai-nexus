@@ -35,7 +35,9 @@
       "seats": [
         "CONTROL_THREAD"
       ],
-      "signer_fingerprints": [],
+      "signer_fingerprints": [
+        "SHA256:3RkyXJMYEUeKEEvD7FCAG5syPV5cTGdTDWR4ew0CnJk"
+      ],
       "authority_granted": false
     },
     {
