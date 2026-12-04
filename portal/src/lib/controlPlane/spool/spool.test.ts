@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import cp, { execFileSync, spawnSync } from "node:child_process";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import fs, { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { canonicalJson } from "../../../../scripts/validate-package-format-2.mjs";
 import { LocalSpool, MailboxBusy } from "./spool";
 import { atomicWrite, type AtomicPhase } from "./atomic";
 
@@ -434,4 +436,148 @@ test("stress: 1,000 concurrent delivery iterations keep every ID once", { timeou
   const result = spool.inspect("inbox");
   assert.equal(result.count, 1000);
   assert.equal(new Set(result.entries.map(entry => entry.packetId)).size, 1000);
+});
+
+test("BM9: inspect rejects a hard-linked journal", async t => {
+  const { root, spool, journal } = await setup(t);
+  linkSync(journal, join(root, "journal-alias.jsonl"));
+  assert.throws(() => spool.inspect("inbox"), /Expected a regular spool file/);
+});
+
+test("BM13: release preserves a replacement owner's lock", async t => {
+  const root = temp(t);
+  const lock = join(root, "inbox", ".writer.lock");
+  const replacement = JSON.stringify({
+    host: hostname(), pid: process.pid, ulid: "01M8Z9WC928HS1DCPZ32J15F86",
+  }) + "\n";
+  const spool = new LocalSpool(root, { env, checkpoint: phase => {
+    if (phase !== "file-flushed") return;
+    unlinkSync(lock);
+    writeFileSync(lock, replacement, { flag: "wx" });
+  } });
+  await spool.init("inbox");
+  await assert.rejects(spool.enqueue("inbox", packet("owner-change"), context), /Mailbox lock ownership changed/);
+  assert.equal(readFileSync(lock, "utf8"), replacement);
+});
+
+type JournalFixtureEvent =
+  | { kind: "enqueued"; at: string; packet: ReturnType<typeof packet> }
+  | { kind: "opened" | "decided"; at: string; packetId: string };
+
+function writeJournalFixture(file: string, events: readonly JournalFixtureEvent[]): string | null {
+  let head: string | null = null;
+  const rows = events.map(event => {
+    const prev = head;
+    head = createHash("sha256").update(canonicalJson({ event, prev })).digest("hex");
+    return canonicalJson({ event, prev, hash: head });
+  });
+  rows.push(canonicalJson({ count: events.length, head, kind: "checkpoint" }));
+  writeFileSync(file, rows.join("\n") + "\n");
+  return head;
+}
+
+const fixturePacketId = "journal-projection";
+const enqueued = { kind: "enqueued", at: "2026-12-04T02:00:00.001Z", packet: packet(fixturePacketId) } as const;
+const opened = { kind: "opened", at: "2026-12-04T02:00:00.002Z", packetId: fixturePacketId } as const;
+const decided = { kind: "decided", at: "2026-12-04T02:00:00.003Z", packetId: fixturePacketId } as const;
+
+test("BM14: a valid hash chain cannot enqueue the same packet ID twice", async t => {
+  const { spool, journal } = await setup(t);
+  const second = {
+    ...enqueued, at: opened.at, packet: { ...enqueued.packet, action_scope: ["different content"] },
+  };
+  const head = writeJournalFixture(journal, [enqueued, { ...second, packet: { ...second.packet, packet_id: "distinct" } }]);
+  assert.equal(spool.inspect("inbox", head).count, 2);
+  writeJournalFixture(journal, [enqueued, second]);
+  assert.throws(() => spool.inspect("inbox"), /Repeated enqueue in journal/);
+});
+
+test("BM15: a valid hash chain cannot decide at the opened timestamp", async t => {
+  const { spool, journal } = await setup(t);
+  const head = writeJournalFixture(journal, [enqueued, opened, decided]);
+  assert.equal(spool.inspect("inbox", head).entries[0].decided, decided.at);
+  writeJournalFixture(journal, [enqueued, opened, { ...decided, at: opened.at }]);
+  assert.throws(() => spool.inspect("inbox"), /Invalid journal transition/);
+});
+
+test("BM43: a valid hash chain cannot reopen a decided packet", async t => {
+  const { spool, journal } = await setup(t);
+  const head = writeJournalFixture(journal, [enqueued, opened, decided]);
+  assert.equal(spool.inspect("inbox", head).entries[0].disposition, "decided");
+  writeJournalFixture(journal, [enqueued, opened, decided, { ...opened, at: "2026-12-04T02:00:00.004Z" }]);
+  assert.throws(() => spool.inspect("inbox"), /Invalid journal transition/);
+});
+
+test("BM44: bytes after the valid footer newline require a trailing LF", async t => {
+  const { spool, journal } = await setup(t);
+  await spool.enqueue("inbox", packet("tail"), context);
+  const valid = readFileSync(journal, "utf8");
+  assert.ok(valid.endsWith("\n"));
+  assert.equal(spool.inspect("inbox").count, 1);
+  writeFileSync(journal, valid + "unterminated trailing bytes");
+  assert.throws(() => spool.inspect("inbox"), { message: "Incomplete journal" });
+});
+
+async function receiptFixture(t: TestContext, role: "builder" | "verifier") {
+  const { root, spool, mailbox } = await setup(t);
+  const packetId = "receipt-" + role;
+  const to = "JAI::DEV::" + role.toUpperCase();
+  const filename = join(root, "input-receipt.json");
+  const receipt = {
+    format_revision: "2.1", writer_role: role, authority_granted: false,
+    receipt_class: role === "builder" ? "B9-CLASS-004 / DELIVERY_RECEIPT" : "B9-CLASS-006 / INDEPENDENT_VERIFICATION_RECEIPT",
+  };
+  const request = {
+    packetId, repository: root, branch: "proposal", base, head: base, role, filename,
+    principal: role === "builder" ? "ChatGPT / Codex" : "Claude",
+    actor: role === "builder" ? actor : to + "::CLAUDE::UNDECLARED::2026-12-04",
+  };
+  writeFileSync(filename, JSON.stringify(receipt));
+  await spool.enqueue("inbox", { ...packet(packetId), to }, context);
+  await spool.claim("inbox", context);
+  await spool.decide("inbox", packetId);
+  return { root, spool, mailbox, receipt, request };
+}
+
+const acceptedReceipt = { head: base, path: ".nexus/ledger/fixture.json", hash: "a".repeat(64), appended: false };
+
+test("BM28: the switch can close after locking and before seat CLI dispatch", async t => {
+  const { root, mailbox, request } = await receiptFixture(t, "builder");
+  let reads = 0;
+  const guarded = new LocalSpool(root, { env: {
+    get JAI_MANUAL_INFERENCE_KILL_SWITCH() { return ++reads <= 2 ? "OFF" : "ON"; },
+  } });
+  const child = t.mock.method(cp, "execFileSync", () => JSON.stringify(acceptedReceipt));
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(guarded.emitReceipt("inbox", request), /Manual inference kill switch is active/);
+    assert.equal(reads, 3);
+    assert.equal(child.mock.callCount(), 0);
+    assert.deepEqual(readdirSync(mailbox), ["mailbox.jsonl"]);
+  } finally {
+    child.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("BM39: the verifier seat delegates a Claude class 006 receipt to the A2 CLI", async t => {
+  const { spool, mailbox, receipt, request } = await receiptFixture(t, "verifier");
+  const child = t.mock.method(cp, "execFileSync", (command: string, args: string[]) => {
+    assert.equal(command, process.execPath);
+    assert.match(args[0], /jai-receipt\.mjs$/);
+    assert.deepEqual(args.slice(1, 9), [
+      "append", request.repository, "proposal", base, base, "verifier", "Claude", request.actor,
+    ]);
+    assert.deepEqual(JSON.parse(readFileSync(args[9], "utf8")), receipt);
+    return JSON.stringify(acceptedReceipt);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await spool.emitReceipt("inbox", request), acceptedReceipt);
+    assert.equal(child.mock.callCount(), 1);
+    assert.deepEqual(readdirSync(mailbox), ["mailbox.jsonl"]);
+  } finally {
+    child.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

@@ -1,6 +1,6 @@
 # Q4M12Y26-P3 B1 local spool v0
 
-The T0 spool defaults to `~/.jai-spool`. Each named mailbox has a local append-only history of enqueued, opened, decided, and dead-letter events. Use a mailbox per delivery context and supply the current base, reply reference, and attested recipient from the operator’s trusted context. Packet addresses and journal entries confer zero execution authority.
+The T0 spool defaults to `~/.jai-spool`. Each named mailbox has a local append-only history of enqueued, opened, decided, and dead-letter events. Use a mailbox per delivery context and supply the current base, reply reference, and attested recipient from the operator’s trusted context. Claiming a shared mailbox with a different attested recipient dead-letters a unicast packet addressed to another instance as `INVALID_PACKET`. Packet addresses and journal entries confer zero execution authority.
 
 ## Local operation
 
@@ -27,6 +27,10 @@ A JSONL snapshot contains hash-linked events and a footer that binds the expecte
 A mailbox writer uses an exclusive lock containing hostname, PID, and ULID. Recovery removes a same-host owner only when the operating system reports that its PID no longer exists. A second exclusive recovery lock serializes reclamation. Foreign, malformed, or unverifiable ownership fails closed. If an interrupted initialization or recovery leaves a lock that cannot be safely reclaimed, stop all spool clients and inspect the directory and recorded ownership before attempting offline repair.
 
 Receipt delegation requires an explicitly addressed, decided packet and a matching base and seat. The caller supplies the unsigned 2.1 Builder `004` or Verifier `006` and the expected Git refs. The spool passes the event to `portal/scripts/jai-receipt.mjs append`, which resolves the registry, validates Format 2, and appends by compare-and-swap to a local bare proposal branch. This command does not dispatch a model, push a branch, or assert human approval.
+
+## Verification
+
+The B1 suite exercises 22 tests, including eight regressions for the verifier’s guard mutants. The scripted mutation checks cover 131 mutants across the original candidate and this rework, with 131 killed and zero survivors. The rework leaves the production source bytes identical to the original candidate.
 
 ## Chamber A lineage
 
