@@ -8,3 +8,5 @@ program_slug: jai-founder-developer-workflow-pilot-v0
 batches:
   - batch_id: A
     lanes: [A1, A2]
+  - batch_id: B
+    lanes: [B1, B2, B3, B4]
