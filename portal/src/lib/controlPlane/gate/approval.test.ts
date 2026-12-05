@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
-import { assertWriterIdentity, canonicalJson, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
+import { assertWriterIdentity, canonicalJson, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
 import { attachSignature, checkDryRunPlan, decisionOf, digestBytes, evidencePath, exactBase, laneContract,
   namespace, prepareApproval, principal, signedDispatchPacket, signerFingerprint } from "./approval";
 import { bindEvidence, localPath, readClockFile, readLane, readPlan, readProposal, requireConfirmation, requireTerminal } from "./repository";
@@ -64,6 +64,7 @@ test("B3 approval rejects invalid decisions, unpinned sources and non-increasing
     assert.throws(() => evidencePath(path), /admissible/);
   const current = { ...input, decision: "HOLD" as const };
   const prior = { timestamp: earlier, event_id: "01M8Z9WC928HS1DCPZ32J15F86", hash };
+  assert.throws(() => prepareApproval({ ...current, previous: { ...prior, event_id: "0000" } }), /Invalid approval predecessor/);
   for (const patch of [
     { timestamp: earlier, contractCommittedAt: stamp }, { timestamp: "not a date" }, { timestamp: "2026-12-04T09:01:00.000-05:00" },
     { contract: { ...source, path: laneContract("B2") } }, { evidence: [] },
@@ -77,14 +78,18 @@ test("B3 approval rejects invalid decisions, unpinned sources and non-increasing
 });
 
 test("B3 approval refuses malformed and non-positive spool clock evidence", () => {
-  for (const value of [null, 1, [], ...[
+  for (const value of [null, 1, [], Object.assign([], clock), Object.assign(() => {}, clock)])
+    assert.throws(() => prepareApproval({ ...input, decision: "HOLD", clock: value }), /Expected a spool founder clock/);
+  for (const value of [
     { source: "SELF_REPORTED" }, { extra: false }, { excluded_idle_seconds: -1 },
     { excluded_idle_seconds: 0.5 }, { excluded_idle_seconds: "0" }, { excluded_idle_seconds: JSON.parse("1e400") },
     { excluded_idle_seconds: 60 }, { excluded_idle_seconds: 61 }, { stop: earlier }, { start: 0 },
     { start: "2026-12-04T09:00:00.000-05:00" }, { start: "\ud800" },
-  ].map(change => ({ ...clock, ...change }))]) {
+  ].map(change => ({ ...clock, ...change }))) {
     assert.throws(() => prepareApproval({ ...input, decision: "HOLD", clock: value }));
   }
+  assert.throws(() => prepareApproval({ ...input, decision: "HOLD", clock: { ...clock, start: 0 } }), /Expected a UTC timestamp/);
+  assert.throws(() => prepareApproval({ ...input, decision: "HOLD", clock: { ...clock, start: "invalid" } }), /Expected an exact UTC timestamp/);
   const { start: removed, ...rest } = clock;
   void removed;
   assert.throws(() => prepareApproval({ ...input, decision: "HOLD", clock: { ...rest, extra: earlier } }), /Invalid spool founder clock/);
@@ -130,9 +135,15 @@ test("B3 C1 handoff queues a closed read-only packet bound to the signed evidenc
     '{"seat_topology":"two-seat","no_execution_guarantee":true,"timeoutMs":1e400}',
     '{"seat_topology":"two-seat","no_execution_guarantee":true,"note":"\ud800"}',
   ]) assert.throws(() => checkDryRunPlan(JSON.parse(raw)), /Invalid JCS scalar/);
-  for (const value of [null, [], "invalid", { seat_topology: "two-seat" }, { no_execution_guarantee: true },
+  for (const value of [null, [], "invalid", Object.assign([], plan), Object.assign(() => {}, plan)])
+    assert.throws(() => checkDryRunPlan(value), /Expected a C1 dry-run plan/);
+  for (const value of [{ seat_topology: "two-seat" }, { no_execution_guarantee: true },
     { ...plan, seat_topology: "five-slot" }, { ...plan, no_execution_guarantee: false }])
-    assert.throws(() => checkDryRunPlan(value));
+    assert.throws(() => checkDryRunPlan(value), /non-executing two-seat plan/);
+  for (const prototype of [{ seat_topology: plan.seat_topology }, { no_execution_guarantee: true }]) {
+    const own = Object.hasOwn(prototype, "seat_topology") ? { no_execution_guarantee: true } : { seat_topology: "two-seat" };
+    assert.throws(() => checkDryRunPlan(Object.assign(Object.create(prototype), own)), /non-executing two-seat plan/);
+  }
   const request = { ...input, lane: "C1", contract: { ...source, path: laneContract("C1") } };
   const receipt = attachSignature(prepareApproval({ ...request, decision: "APPROVE" }), fingerprint, armor);
   const packet = signedDispatchPacket(receipt, evidence, base);
@@ -148,6 +159,7 @@ test("B3 C1 handoff queues a closed read-only packet bound to the signed evidenc
   assert.throws(() => signedDispatchPacket(receipt, { ...evidence, source_blob: base }, base), /signed C1 approval/);
   assert.throws(() => signedDispatchPacket(receipt, evidence, "d".repeat(40)), /signed C1 approval/);
   assert.throws(() => signedDispatchPacket({ ...receipt, human_attestation: undefined } as unknown as typeof receipt, evidence, base), /signed C1 approval/);
+  assert.throws(() => signedDispatchPacket({ ...receipt, timestamp: earlier }, evidence, base), /payload hash mismatch/i);
   const spool = new LocalSpool(fixture(t), { env: { JAI_MANUAL_INFERENCE_KILL_SWITCH: "OFF" } });
   await spool.init("approval");
   assert.equal((await spool.enqueue("approval", packet, { currentBaseSha: base })).enqueued, true);
@@ -238,4 +250,19 @@ test("B3 proposal and plan bindings inspect only exact local commits and regular
   assert.equal(lane.contract.path, laneContract("B3"));
   assert.equal(lane.contract.source_commit, pinned);
   assert.equal(lane.previous, undefined);
+
+  const record = prepareApproval({ lane: "B3", decision: "HOLD", contract: lane.contract, evidence: [plan],
+    contractCommittedAt: lane.contractCommittedAt, timestamp: lane.contractCommittedAt });
+  const recordPath = ledgerEventPath(record);
+  const malformed = join(checkout, recordPath + ".wrong");
+  mkdirSync(join(malformed, ".."), { recursive: true });
+  writeFileSync(malformed, canonicalJson(record));
+  git(checkout, "add", ".");
+  git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "bad stream");
+  git(bare, "fetch", "--quiet", checkout, "HEAD:refs/heads/bad-stream");
+  const badHead = git(bare, "rev-parse", "bad-stream");
+  assert.throws(() => readLane(bare, pinned, badHead, "B3"), /Invalid prior control-thread record path/);
+  const linkedWorktree = join(dir, "linked");
+  git(bare, "worktree", "add", "--quiet", linkedWorktree, "proposal");
+  assert.throws(() => readProposal(bare, "proposal", pinned, pinned), /isolated bare proposal/);
 });
