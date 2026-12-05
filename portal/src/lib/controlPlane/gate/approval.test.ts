@@ -361,6 +361,7 @@ test("B3 proposal reads the latest prerequisite streams and dependency list at t
   write(laneContract("B3"), "depends_on: [A1]\n");
   write(laneContract("A1"), "depends_on: []\n");
   const pinned = commit("contracts");
+  git("switch", "--quiet", "-c", "fixture-proposal");
   const b3 = bindEvidence(checkout, pinned, laneContract("B3"));
   const a1 = bindEvidence(checkout, pinned, laneContract("A1"));
   const hold = prepareApproval({ ...input, contract: b3, decision: "HOLD" });
@@ -375,6 +376,7 @@ test("B3 proposal reads the latest prerequisite streams and dependency list at t
     const draft = prepareApproval({ ...input, lane, contract: receipt, timestamp, decision: "HOLD" });
     const event = { ...draft, ...update };
     write(ledgerEventPath(event), canonicalJson(event) + "\n");
+    return event;
   };
   const builder = { writer_role: "builder", principal_id: "ChatGPT / Codex",
     actor_id: "JAI::DEV::BUILDER::GPT-6::UNDECLARED::2026-12-04", lane_status: "DELIVERED" };
@@ -383,7 +385,11 @@ test("B3 proposal reads the latest prerequisite streams and dependency list at t
   writeEvent(b3, "B3", earlier, { ...builder, receipt_class: deliveryClass });
   writeEvent(b3, "B3", verifiedAt, { ...verifier, receipt_class: verificationClass });
   writeEvent(a1, "A1", earlier, { receipt_class: acceptanceClass, lane_status: "ACCEPTED" });
+  const lastControl = writeEvent(b3, "B3", earlier, {});
   const ready = commit("verified and accepted");
+  assert.deepEqual(readLane(checkout, pinned, ready, "B3", "HOLD").previous, {
+    timestamp: lastControl.timestamp, event_id: lastControl.event_id, hash: receiptHash(lastControl),
+  });
   const approval = (head: string) => assertApprovalPrerequisites("B3", stamp,
     readLane(checkout, pinned, head, "B3", "APPROVE").prerequisites);
   assert.doesNotThrow(() => approval(ready));
@@ -411,5 +417,6 @@ test("B3 proposal reads the latest prerequisite streams and dependency list at t
   writeEvent(b3, "B3", "2026-12-04T14:00:36.000Z", { ...verifier, receipt_class: verificationClass,
     actor_id: "JAI::DEV::BUILDER::GPT-6::UNDECLARED::2026-12-04" });
   assert.throws(() => approval(commit("wrong stage actor")), /seat/i);
-  assert.throws(() => readLane(checkout, pinned, "HEAD", "B3", "APPROVE"), /exact commit SHA/);
+  for (const decision of ["APPROVE", "HOLD"] as const)
+    assert.throws(() => readLane(checkout, pinned, "HEAD", "B3", decision), /exact commit SHA/);
 });
