@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { assertWriterIdentity, canonicalJson, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
-import { assertApprovalPrerequisites, attachSignature, checkDryRunPlan, decisionOf, deliveryClass, digestBytes, evidencePath, exactBase,
+import { acceptanceClass, assertApprovalPrerequisites, attachSignature, checkDryRunPlan, decisionOf, deliveryClass, digestBytes, evidencePath, exactBase,
   laneContract, namespace, prepareApproval, principal, programPath, signedDispatchPacket, signerFingerprint, verificationClass,
   type ApprovalPrerequisites } from "./approval";
 import { appendApproval, bindEvidence, localPath, readClockFile, readLane, readPlan, readProposal, requireConfirmation, requireTerminal } from "./repository";
@@ -22,7 +22,6 @@ const evidence = { path: "docs/reference/fixture.json", source_commit: base, sou
 const source = { path: ".nexus/programs/" + programPath + "/lanes/B3/contract.yaml", source_commit: base, source_blob: blob };
 const clock = { start: earlier, stop: stamp, source: "SPOOL_INSTRUMENTED", excluded_idle_seconds: 15 };
 const verifiedAt = "2026-12-04T14:00:30.000Z";
-const acceptanceClass = "B9-CLASS-007 / CONTROL_ACCEPTANCE_RECEIPT";
 function stages(lane: string) {
   const contract_source = { ...source, path: laneContract(lane) };
   return {
@@ -372,6 +371,10 @@ test("B3 proposal reads the latest prerequisite streams and dependency list at t
   await assert.rejects(appendApproval({ ...request, event }, writer), /Expected an isolated bare proposal repository/);
   await assert.rejects(appendApproval({ ...request, event: { ...event, receipt_class: acceptanceClass, lane_status: "ACCEPTED" } }, writer),
     /requires a Builder 004 for B3/);
+  for (const malformed of [{ ...event, lane_status: "ACCEPTED" },
+    { ...event, receipt_class: acceptanceClass, lane_status: "CLOSED" },
+    { ...event, receipt_class: acceptanceClass, lane_status: "VERIFIED" }])
+    await assert.rejects(appendApproval({ ...request, event: malformed }, writer), /class and ACCEPTED status must agree/);
   const writeEvent = (receipt: typeof input.contract, lane: string, timestamp: string, update: Record<string, unknown>) => {
     const draft = prepareApproval({ ...input, lane, contract: receipt, timestamp, decision: "HOLD" });
     const event = { ...draft, ...update };

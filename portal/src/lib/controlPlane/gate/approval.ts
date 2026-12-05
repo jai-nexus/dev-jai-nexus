@@ -24,7 +24,7 @@ export type Source = { path: string; source_commit: string; source_blob: string 
 export type Previous = { timestamp: string; event_id: string; hash: string };
 export const deliveryClass = "B9-CLASS-004 / DELIVERY_RECEIPT";
 export const verificationClass = "B9-CLASS-006 / INDEPENDENT_VERIFICATION_RECEIPT";
-const acceptanceClass = dispositions.APPROVE.receipt_class;
+export const acceptanceClass = dispositions.APPROVE.receipt_class;
 export type StageReceipt = {
   writer_role: string; lane_coordinate: string; receipt_class: string; lane_status: string;
   timestamp: string; contract_source: Source;

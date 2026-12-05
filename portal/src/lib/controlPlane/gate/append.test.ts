@@ -7,12 +7,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { canonicalJson, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
-import { attachSignature, deliveryClass, digestBytes, laneContract, namespace, prepareApproval, principal, programPath, verificationClass } from "./approval";
+import { acceptanceClass, attachSignature, deliveryClass, digestBytes, laneContract, namespace, prepareApproval, principal, programPath, verificationClass } from "./approval";
 import { appendApproval, bindEvidence, readLane, readProposal } from "./repository";
 
 const sourceRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 
-test("B3 append blocks a signed premature B4 approval and accepts a verified B3 delivery", { timeout: 285_000 }, async t => {
+test("B3 append enforces class and status in both approval states and records valid 005 and 007 receipts", { timeout: 285_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "b3-"));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const checkout = join(dir, "w"), bare = join(dir, "r.git"), key = join(dir, "ephemeral");
@@ -104,21 +104,45 @@ test("B3 append blocks a signed premature B4 approval and accepts a verified B3 
   git(dir, "clone", "--quiet", "--bare", checkout, bare);
   git(bare, "branch", "proposal", base);
   const context = { role: "control-thread", principalId: principal, actorId: principal } as const;
+  const verifyCoherence = async (head: string, draft: ReturnType<typeof prepareApproval>, label: string) => {
+    const request = readProposal(bare, "proposal", base, head);
+    const refs = git(bare, "for-each-ref", "--format=%(refname):%(objectname)");
+    const decisionClass = "B9-CLASS-005 / DECISION_RECEIPT";
+    for (const [receipt_class, lane_status] of [[acceptanceClass, "CLOSED"], [acceptanceClass, "VERIFIED"],
+      [decisionClass, "ACCEPTED"]] as const) {
+      // These payloads are valid Format 2.1 shapes but deliberately violate the B3 pairing rule.
+      const mismatch = { ...draft, receipt_class, lane_status } as ReturnType<typeof prepareApproval>;
+      const event = signing(mismatch, label + "-" + lane_status);
+      await assert.rejects(appendApproval({ ...request, event }, context), /class and ACCEPTED status must agree/);
+      assert.equal(git(bare, "for-each-ref", "--format=%(refname):%(objectname)"), refs);
+    }
+  };
   const proposal = readProposal(bare, "proposal", base, base);
   const b4 = readLane(bare, base, base, "B4", "APPROVE");
   const b4Input = { ...b4, lane: "B4", evidence: [b4.contract], timestamp: fresh() };
   assert.throws(() => prepareApproval({ ...b4Input, decision: "APPROVE" }), /requires a Builder 004 for B4/);
-  const premature = signing({ ...prepareApproval({ ...b4Input, decision: "HOLD" }),
-    receipt_class: "B9-CLASS-007 / CONTROL_ACCEPTANCE_RECEIPT", lane_status: "ACCEPTED", rework_count_delta: 0 }, "premature-b4");
+  const prematureDraft = { ...prepareApproval({ ...b4Input, decision: "HOLD" }),
+    receipt_class: acceptanceClass, lane_status: "ACCEPTED", rework_count_delta: 0 } as const;
+  await verifyCoherence(base, prematureDraft, "unverified-b4");
+  const premature = signing(prematureDraft, "premature-b4");
   await assert.rejects(appendApproval({ ...proposal, event: premature }, context), /requires a Builder 004 for B4/);
   assert.equal(git(bare, "rev-parse", "main", "proposal"), base + "\n" + base);
 
-  const b3 = readLane(bare, base, base, "B3", "HOLD");
-  const hold = signing(prepareApproval({ ...b3, lane: "B3", decision: "HOLD", timestamp: fresh(),
-    evidence: [b3.contract] }), "hold");
-  const held = await appendApproval({ ...proposal, event: hold }, context);
-  assert.equal(held.appended, true);
-  assert.equal(held.hash, receiptHash(hold));
+  let decisionHead = base;
+  for (const decision of ["HOLD", "REWORK"] as const) {
+    const lane = readLane(bare, base, decisionHead, "B3", decision);
+    const timestamp = new Date(Math.max(Date.parse(fresh()), Date.parse(lane.previous?.timestamp ?? stamp(0)) + 1)).toISOString();
+    const event = signing(prepareApproval({ ...lane, lane: "B3", decision, timestamp, evidence: [lane.contract] }), decision);
+    const result = await appendApproval({ ...readProposal(bare, "proposal", base, decisionHead), event }, context);
+    assert.equal(result.appended, true);
+    assert.equal(result.hash, receiptHash(event));
+    assert.equal(event.receipt_class, "B9-CLASS-005 / DECISION_RECEIPT");
+    assert.equal(event.lane_status, decision);
+    assert.equal(event.rework_count_delta, decision === "REWORK" ? 1 : 0);
+    assert.equal(git(bare, "rev-parse", result.head + "^"), decisionHead);
+    assert.equal(git(bare, "show", result.head + ":" + result.path), canonicalJson(event));
+    decisionHead = result.head;
+  }
   git(checkout, "fetch", "--quiet", bare, "refs/heads/proposal");
   git(checkout, "checkout", "--quiet", "--detach", "FETCH_HEAD");
   const deliveredAt = fresh();
@@ -128,8 +152,10 @@ test("B3 append blocks a signed premature B4 approval and accepts a verified B3 
   git(bare, "fetch", "--quiet", checkout, "HEAD:refs/heads/proposal");
   const ready = readLane(bare, base, staged, "B3", "APPROVE");
   assert.deepEqual(ready.prerequisites?.dependencies.map(row => row.latest?.lane_status), ["ACCEPTED", "ACCEPTED", "ACCEPTED"]);
-  const approval = signing(prepareApproval({ ...ready, lane: "B3", decision: "APPROVE",
-    timestamp: new Date(Date.parse(verifiedAt) + 1).toISOString(), evidence: [ready.contract] }), "approval");
+  const approvalDraft = prepareApproval({ ...ready, lane: "B3", decision: "APPROVE",
+    timestamp: new Date(Date.parse(verifiedAt) + 1).toISOString(), evidence: [ready.contract] });
+  await verifyCoherence(staged, approvalDraft, "verified-b3");
+  const approval = signing(approvalDraft, "approval");
   const accepted = await appendApproval({ ...readProposal(bare, "proposal", base, staged), event: approval }, context);
   assert.equal(accepted.appended, true);
   assert.equal(accepted.hash, receiptHash(approval));
@@ -139,6 +165,6 @@ test("B3 append blocks a signed premature B4 approval and accepts a verified B3 
     /strictly after the latest control-thread receipt/);
   assert.equal(git(bare, "rev-parse", "proposal"), accepted.head);
   assert.equal(git(bare, "rev-parse", "main"), base);
-  assert.equal(git(bare, "rev-list", "--count", base + "..proposal"), "3");
+  assert.equal(git(bare, "rev-list", "--count", base + "..proposal"), "4");
   assert.match(git(bare, "worktree", "list", "--porcelain"), /bare/);
 });

@@ -4,7 +4,7 @@ import { isAbsolute, resolve } from "node:path";
 import { parse } from "yaml";
 import { assertWriterIdentity, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
 import { appendReceipt, type AppendRequest, type WriterContext } from "../receiptLedger/receiptLedger";
-import { assertApprovalPrerequisites, deliveryClass, evidencePath, exactBase, laneContract, programPath, verificationClass,
+import { acceptanceClass, assertApprovalPrerequisites, deliveryClass, evidencePath, exactBase, laneContract, programPath, verificationClass,
   type ApprovalPrerequisites, type Decision, type Previous, type Source, type StageReceipt } from "./approval";
 
 export function requireTerminal(streams: readonly { isTTY?: boolean }[]) {
@@ -112,7 +112,10 @@ export function readLane(root: string, base: string, head: string, lane: string,
 
 export async function appendApproval(request: Omit<AppendRequest, "event"> & { event: StageReceipt }, writer: WriterContext) {
   const { event, repository, expectedBaseSha, expectedHeadSha } = request;
-  if (event.lane_status === "ACCEPTED") {
+  const isAcceptance = event.receipt_class === acceptanceClass;
+  if (isAcceptance !== (event.lane_status === "ACCEPTED"))
+    throw new Error("Control acceptance receipt class and ACCEPTED status must agree");
+  if (isAcceptance) {
     const { prerequisites, previous } = readLane(repository, expectedBaseSha, expectedHeadSha, event.lane_coordinate, "APPROVE");
     assertApprovalPrerequisites(event.lane_coordinate, event.timestamp, prerequisites, previous);
   }
