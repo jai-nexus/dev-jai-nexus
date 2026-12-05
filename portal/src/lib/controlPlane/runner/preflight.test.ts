@@ -463,3 +463,61 @@ test("mock seat includes SystemRoot only when supplied on Windows", () => {
     } finally { Object.defineProperty(process, "platform", original); }
   }
 });
+
+
+test("B2 rework: uncanonicalizable JSON plan evidence fails SYN-GATE-007 closed", t => {
+  const root = mkdtempSync(join(tmpdir(), "jai-b2-corrupt-plan-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const plan = join(root, "plan.json");
+  const valid = fixture();
+  const trusted = pinned(valid);
+  const boundsPin = pinPreflightEvidence({ ...valid.bounds, timeoutMs: 6000 });
+  assert.notEqual(boundsPin, trusted.pinnedEvidence.bounds);
+  const expected = { ...trusted, pinnedEvidence: { ...trusted.pinnedEvidence, bounds: boundsPin } };
+
+  for (const [field, jsonValue, parsed] of [
+    ["timeoutMs", "1e400", Infinity],
+    ["rollback", '"\\ud800"', "\ud800"],
+  ] as const) {
+    const raw = JSON.stringify({ request: { evidence: valid } });
+    const original = JSON.stringify(valid.bounds[field]);
+    const from = JSON.stringify(field) + ":" + original;
+    const changed = raw.replace(from, JSON.stringify(field) + ":" + jsonValue);
+    assert.notEqual(changed, raw);
+    writeFileSync(plan, changed);
+    const { request: { evidence } } = JSON.parse(fs.readFileSync(plan, "utf8"));
+    assert.equal(evidence.bounds[field], parsed);
+    assert.throws(() => pinPreflightEvidence(evidence.bounds));
+    const result = evaluatePreflight(evidence, expected, env);
+    assert.equal(result.allowed, false);
+    assert.deepEqual(result.gates.filter(gate => !gate.passed).map(gate => gate.id), ["SYN-GATE-007"]);
+  }
+});
+
+test("B2 rework: a directory plan is rejected by the exact regular-file guard", t => {
+  const root = mkdtempSync(join(tmpdir(), "jai-b2-plan-dir-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "plan.json"));
+  assert.throws(() => runPinnedPlan(root, sha), { message: "Expected a bounded, regular fixture plan" });
+});
+
+if (process.platform !== "win32") test("B2 rework: a POSIX FIFO plan is rejected before any read", t => {
+  const root = mkdtempSync(join(tmpdir(), "jai-b2-plan-fifo-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const plan = join(root, "plan.json");
+  execFileSync("mkfifo", [plan]);
+  const fifo = fs.realpathSync(plan);
+  const originalRead = fs.readFileSync;
+  const read = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof originalRead>) => {
+    // Opening the FIFO would block a mutation run. Fail immediately if the guard lets it through.
+    if (args[0] === fifo) throw new Error("FIFO reached readFileSync");
+    return originalRead(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => runPinnedPlan(root, sha), { message: "Expected a bounded, regular fixture plan" });
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
