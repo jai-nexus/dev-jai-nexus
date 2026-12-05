@@ -22,6 +22,19 @@ const dispositions = {
 export type Decision = keyof typeof dispositions;
 export type Source = { path: string; source_commit: string; source_blob: string };
 export type Previous = { timestamp: string; event_id: string; hash: string };
+export const deliveryClass = "B9-CLASS-004 / DELIVERY_RECEIPT";
+export const verificationClass = "B9-CLASS-006 / INDEPENDENT_VERIFICATION_RECEIPT";
+const acceptanceClass = dispositions.APPROVE.receipt_class;
+export type StageReceipt = {
+  writer_role: string; lane_coordinate: string; receipt_class: string; lane_status: string;
+  timestamp: string; contract_source: Source;
+};
+export type ApprovalPrerequisites = {
+  contractBlob: string;
+  delivery?: StageReceipt;
+  verification?: StageReceipt;
+  dependencies: readonly { lane: string; latest?: StageReceipt }[];
+};
 
 export function exactBase(value: string) {
   if (!hexSha.test(value)) throw new Error("Expected exact commit SHA");
@@ -57,6 +70,35 @@ function instant(value: unknown) {
   return ms;
 }
 
+export function assertApprovalPrerequisites(lane: string, timestamp: string, prerequisites?: ApprovalPrerequisites, previous?: Previous) {
+  if (!prerequisites) throw new Error("Missing pinned approval prerequisites");
+  const { contractBlob, delivery, verification, dependencies } = prerequisites;
+  if (!delivery || delivery.receipt_class !== deliveryClass ||
+      delivery.writer_role !== "builder" || delivery.lane_coordinate !== lane)
+    throw new Error("APPROVE requires a Builder 004 for " + lane);
+  if (!verification || verification.receipt_class !== verificationClass ||
+      verification.writer_role !== "verifier" || verification.lane_coordinate !== lane ||
+      verification.lane_status !== "VERIFIED")
+    throw new Error("APPROVE requires a VERIFIED Verifier 006 for " + lane);
+  if (delivery.contract_source.source_blob !== contractBlob || verification.contract_source.source_blob !== contractBlob)
+    throw new Error("APPROVE requires both receipts to bind the contract at proposal head");
+  const approvalTime = instant(timestamp);
+  if (previous && instant(previous.timestamp) >= approvalTime)
+    throw new Error("APPROVE must be strictly after the latest control-thread receipt");
+  const verifiedAt = instant(verification.timestamp);
+  if (instant(delivery.timestamp) >= verifiedAt)
+    throw new Error("APPROVE requires a Verifier 006 strictly after the latest Builder 004");
+  if (verifiedAt >= approvalTime)
+    throw new Error("APPROVE must be strictly after the Verifier 006");
+  for (const { lane: dependency, latest } of dependencies) {
+    if (!latest || latest.writer_role !== "control-thread" || latest.lane_coordinate !== dependency ||
+        latest.receipt_class !== acceptanceClass || latest.lane_status !== "ACCEPTED")
+      throw new Error("APPROVE requires the latest control-thread receipt to accept dependency " + dependency);
+    if (instant(latest.timestamp) >= approvalTime)
+      throw new Error("APPROVE must be strictly after acceptance of dependency " + dependency);
+  }
+}
+
 function foundClock(value: unknown) {
   if (value === undefined) return { founder_minutes_status: "UNMEASURED", observed_founder_minutes: null } as const;
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a spool founder clock");
@@ -85,6 +127,7 @@ function makeUlid(ms: number) {
 export function prepareApproval(input: {
   lane: string; decision: Decision; contract: Source; evidence: readonly Source[];
   contractCommittedAt: string; timestamp: string; previous?: Previous; clock?: unknown;
+  prerequisites?: ApprovalPrerequisites;
 }) {
   const ms = instant(input.timestamp);
   if (ms < instant(input.contractCommittedAt)) throw new Error("Approval predates its contract");
@@ -92,6 +135,7 @@ export function prepareApproval(input: {
   if (previous && (ms <= instant(previous.timestamp) ||
       !ulidPattern.test(previous.event_id) || !hexDigest.test(previous.hash))) throw new Error("Invalid approval predecessor");
   if (input.contract.path !== laneContract(input.lane)) throw new Error("Contract does not match the approval lane");
+  if (input.decision === "APPROVE") assertApprovalPrerequisites(input.lane, input.timestamp, input.prerequisites);
   if (!input.evidence.length) throw new Error("Approval requires explicit evidence");
   for (const source of [input.contract, ...input.evidence]) {
     evidencePath(source.path);

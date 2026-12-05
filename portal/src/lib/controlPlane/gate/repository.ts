@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
-import { evidencePath, exactBase, laneContract, programPath, type Previous, type Source } from "./approval";
+import { parse } from "yaml";
+import { assertWriterIdentity, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
+import { appendReceipt, type AppendRequest, type WriterContext } from "../receiptLedger/receiptLedger";
+import { assertApprovalPrerequisites, deliveryClass, evidencePath, exactBase, laneContract, programPath, verificationClass,
+  type ApprovalPrerequisites, type Decision, type Previous, type Source, type StageReceipt } from "./approval";
 
 export function requireTerminal(streams: readonly { isTTY?: boolean }[]) {
   if (streams.length !== 3 || streams.some(stream => stream.isTTY !== true))
@@ -70,17 +73,49 @@ export function readPlan(root: string, source: Source) {
   return JSON.parse(git(root, "cat-file", "blob", source.source_blob));
 }
 
-export function readLane(root: string, base: string, head: string, lane: string) {
-  const contract = bindEvidence(root, base, laneContract(lane));
-  const contractCommittedAt = new Date(Number(git(root, "show", "-s", "--format=%ct", base)) * 1000).toISOString();
-  const stream = ".nexus/ledger/" + programPath + "/" + lane + "/control-thread/";
+function latestReceipt(root: string, head: string, lane: string, role: string, receiptClass?: string) {
+  laneContract(lane);
+  const stream = ".nexus/ledger/" + programPath + "/" + lane + "/" + role + "/";
   const files = git(root, "ls-tree", "-r", "--name-only", "-z", head, "--", stream).split("\0").filter(Boolean);
-  const file = files.at(-1);
-  let previous: Previous | undefined;
-  if (file) {
+  for (const file of files.reverse()) {
     const record = JSON.parse(git(root, "show", head + ":" + file));
     if (ledgerEventPath(record) !== file) throw new Error("Invalid prior control-thread record path");
-    previous = { timestamp: record.timestamp, event_id: record.event_id, hash: receiptHash(record) };
+    assertWriterIdentity(record);
+    if (receiptClass === undefined || record.receipt_class === receiptClass) return record as StageReceipt & { event_id: string };
   }
-  return { contract, contractCommittedAt, previous };
+}
+
+function readPrerequisites(root: string, head: string, lane: string): ApprovalPrerequisites {
+  const contract = bindEvidence(root, head, laneContract(lane));
+  const dependsOn: unknown = parse(git(root, "cat-file", "blob", contract.source_blob))?.depends_on;
+  if (!Array.isArray(dependsOn)) throw new Error("Expected depends_on array in the approval contract at proposal head");
+  return {
+    contractBlob: contract.source_blob,
+    delivery: latestReceipt(root, head, lane, "builder", deliveryClass),
+    verification: latestReceipt(root, head, lane, "verifier", verificationClass),
+    dependencies: dependsOn.map((dependency: string) => ({
+      lane: dependency, latest: latestReceipt(root, head, dependency, "control-thread"),
+    })),
+  };
+}
+
+export function readLane(root: string, base: string, head: string, lane: string, decision?: Decision) {
+  exactBase(head);
+  const contract = bindEvidence(root, base, laneContract(lane));
+  const contractCommittedAt = new Date(Number(git(root, "show", "-s", "--format=%ct", base)) * 1000).toISOString();
+  const record = latestReceipt(root, head, lane, "control-thread");
+  const previous: Previous | undefined = record &&
+    { timestamp: record.timestamp, event_id: record.event_id, hash: receiptHash(record) };
+  const prerequisites = decision === "APPROVE" ? readPrerequisites(root, head, lane) : undefined;
+  return { contract, contractCommittedAt, previous, prerequisites };
+}
+
+export async function appendApproval(request: Omit<AppendRequest, "event"> & { event: StageReceipt }, writer: WriterContext) {
+  const { event, repository, expectedBaseSha, expectedHeadSha } = request;
+  if (event.lane_status === "ACCEPTED") {
+    const { prerequisites, previous } = readLane(repository, expectedBaseSha, expectedHeadSha, event.lane_coordinate, "APPROVE");
+    assertApprovalPrerequisites(event.lane_coordinate, event.timestamp, prerequisites, previous);
+  }
+  // The ledger validates the full merged snapshot and atomically checks this same head before updating a ref.
+  return appendReceipt(request, writer);
 }

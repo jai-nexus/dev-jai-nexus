@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
+import { readWriterRegistryAt } from "../../../../scripts/validate-package-format-2.mjs";
 
 const base = "a".repeat(40);
 const root = fileURLToPath(new URL("../../../../../", import.meta.url));
@@ -27,7 +28,7 @@ test("B3 terminal CLI confirms before SSH, confines options and publishes only a
   "prompt": "export function createInterface(){return {question:async prompt=>process.env.JAI_B3_FIXTURE===\"cancel\"?\"\":prompt.slice(5,-10),close(){}};}"
 };
   const urls = Object.fromEntries(Object.entries(hookSources).map(([name, code]) => [name, "data:text/javascript," + encodeURIComponent(code)]));
-  const tsImport = 'const urls=' + JSON.stringify(urls) + ';export async function tsImport(name){return import(urls[name.includes("approval.ts")?"approval":name.includes("repository.ts")?"repo":name.includes("spool.ts")?"spool":"append"]);}';
+  const tsImport = 'const urls=' + JSON.stringify(urls) + ';export async function tsImport(name){if(name.includes("repository.ts"))return {...await import(urls.repo),appendApproval:(await import(urls.append)).appendReceipt};return import(urls[name.includes("approval.ts")?"approval":name.includes("spool.ts")?"spool":"append"]);}';
   urls.ts = "data:text/javascript," + encodeURIComponent(tsImport);
   const hook = 'const modules=' + JSON.stringify(urls) + ';' + "export async function resolve(specifier,ctx,next) {\n if(!ctx.parentURL?.endsWith(\"/portal/scripts/jai-gate.mjs\"))return next(specifier,ctx);\n const id={\"tsx/esm/api\":\"ts\",\"./validate-package-format-2.mjs\":\"validator\",\"node:readline/promises\":\"prompt\",\"node:child_process\":\"ssh\"}[specifier];\n return id ? {url:modules[id],shortCircuit:true}:next(specifier,ctx);\n}";
   writeFileSync(join(dir, "fixture-hooks.mjs"), hook);
@@ -81,4 +82,28 @@ test("B3 terminal CLI confirms before SSH, confines options and publishes only a
   reject(["C1", "HOLD", ...fixed, "--plan", "docs/plan.json"], /C1 APPROVE/);
   reject(["B3", "APPROVE", ...fixed, "--spool-root", spool], /Spool options require/);
   reject(["B3", "APPROVE", ...fixed, "--mailbox", "fixture"], /Spool options require/);
+});
+
+test("B3 terminal rejects B4 APPROVE at the reviewed base before signing or moving refs", t => {
+  const dir = fixture(t);
+  const bare = join(dir, "b4.git");
+  const reviewed = "e60afa19323652a54537d6b754ced520a277bcfc";
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+  git(dir, "clone", "--bare", "--shared", "--quiet", root, bare);
+  git(bare, "update-ref", "refs/heads/main", reviewed);
+  git(bare, "branch", "b4-proposal", reviewed);
+  const fingerprint = readWriterRegistryAt(bare, reviewed).get("Jerry Ingram").signer_fingerprints[0];
+  const preload = join(dir, "terminal.mjs");
+  writeFileSync(preload, "for(const stream of [process.stdin,process.stdout,process.stderr]) Object.defineProperty(stream,'isTTY',{value:true});");
+  const attempt = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, join(root, "portal/scripts/jai-gate.mjs"),
+    "B4", "APPROVE", "--repository", bare, "--branch", "b4-proposal", "--base", reviewed, "--head", reviewed,
+    "--key", join(dir, "deliberately-absent"), "--fingerprint", fingerprint, "--evidence",
+    "docs/reference/q4m12y26-p3-program-scoping-decision-v0.md"],
+  { cwd: root, encoding: "utf8", stdio: "pipe", windowsHide: true, timeout: 25_000 });
+  assert.equal(attempt.status, 1, attempt.stderr || String(attempt.error));
+  assert.match(attempt.stderr, /APPROVE requires a Builder 004 for B4/);
+  assert.equal(attempt.stdout, "");
+  assert.equal(git(bare, "rev-parse", "main"), reviewed);
+  assert.equal(git(bare, "rev-parse", "b4-proposal"), reviewed);
 });

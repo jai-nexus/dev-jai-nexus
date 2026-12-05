@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { assertWriterIdentity, canonicalJson, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
-import { attachSignature, checkDryRunPlan, decisionOf, digestBytes, evidencePath, exactBase, laneContract,
-  namespace, prepareApproval, principal, programPath, signedDispatchPacket, signerFingerprint } from "./approval";
-import { bindEvidence, localPath, readClockFile, readLane, readPlan, readProposal, requireConfirmation, requireTerminal } from "./repository";
+import { assertApprovalPrerequisites, attachSignature, checkDryRunPlan, decisionOf, deliveryClass, digestBytes, evidencePath, exactBase,
+  laneContract, namespace, prepareApproval, principal, programPath, signedDispatchPacket, signerFingerprint, verificationClass,
+  type ApprovalPrerequisites } from "./approval";
+import { appendApproval, bindEvidence, localPath, readClockFile, readLane, readPlan, readProposal, requireConfirmation, requireTerminal } from "./repository";
 import { LocalSpool } from "../spool/spool";
 
 const base = "a".repeat(40), blob = "b".repeat(40), hash = "c".repeat(64);
@@ -20,7 +21,23 @@ const earlier = "2026-12-04T14:00:00.000Z";
 const evidence = { path: "docs/reference/fixture.json", source_commit: base, source_blob: blob };
 const source = { path: ".nexus/programs/" + programPath + "/lanes/B3/contract.yaml", source_commit: base, source_blob: blob };
 const clock = { start: earlier, stop: stamp, source: "SPOOL_INSTRUMENTED", excluded_idle_seconds: 15 };
-const input = { lane: "B3", contract: source, evidence: [evidence], contractCommittedAt: earlier, timestamp: stamp };
+const verifiedAt = "2026-12-04T14:00:30.000Z";
+const acceptanceClass = "B9-CLASS-007 / CONTROL_ACCEPTANCE_RECEIPT";
+function stages(lane: string) {
+  const contract_source = { ...source, path: laneContract(lane) };
+  return {
+    contractBlob: blob,
+    delivery: { writer_role: "builder", lane_coordinate: lane, receipt_class: deliveryClass,
+      lane_status: "DELIVERED", timestamp: earlier, contract_source },
+    verification: { writer_role: "verifier", lane_coordinate: lane, receipt_class: verificationClass,
+      lane_status: "VERIFIED", timestamp: verifiedAt, contract_source },
+    dependencies: ["A1", "A2", "B1"].map(dependency => ({
+      lane: dependency, latest: { writer_role: "control-thread", lane_coordinate: dependency, receipt_class: acceptanceClass,
+        lane_status: "ACCEPTED", timestamp: earlier, contract_source },
+    })),
+  };
+}
+const input = { lane: "B3", contract: source, evidence: [evidence], contractCommittedAt: earlier, timestamp: stamp, prerequisites: stages("B3") };
 const root = fileURLToPath(new URL("../../../../../", import.meta.url));
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "jai-b3-test-"));
@@ -52,6 +69,42 @@ test("B3 approval maps exactly the three dispositions and measures the B1 clock"
   assert.deepEqual(measured.founder_clock, clock);
   const atBoundary = prepareApproval({ ...input, decision: "APPROVE", contractCommittedAt: stamp, clock: { ...clock, excluded_idle_seconds: 0 } });
   assert.equal(atBoundary.observed_founder_minutes, 1);
+});
+
+test("B3 approval requires current delivery, independent verification and every accepted dependency", () => {
+  const complete = stages("B3");
+  const approve = (prerequisites: ApprovalPrerequisites | undefined, timestamp = stamp) =>
+    prepareApproval({ ...input, decision: "APPROVE", timestamp, prerequisites });
+  assert.equal(approve(complete).lane_status, "ACCEPTED");
+  assert.equal(prepareApproval({ ...input, decision: "HOLD", prerequisites: undefined }).lane_status, "HOLD");
+  assert.equal(prepareApproval({ ...input, decision: "REWORK", prerequisites: undefined }).lane_status, "REWORK");
+  assert.throws(() => approve(undefined), /Missing pinned approval prerequisites/);
+  for (const delivery of [undefined, { ...complete.delivery, receipt_class: verificationClass },
+    { ...complete.delivery, writer_role: "verifier" }, { ...complete.delivery, lane_coordinate: "B4" }])
+    assert.throws(() => approve({ ...complete, delivery }), /requires a Builder 004/);
+  for (const verification of [undefined, { ...complete.verification, receipt_class: deliveryClass },
+    { ...complete.verification, writer_role: "builder" }, { ...complete.verification, lane_coordinate: "B4" },
+    { ...complete.verification, lane_status: "HOLD" }])
+    assert.throws(() => approve({ ...complete, verification }), /requires a VERIFIED Verifier 006/);
+  for (const stage of ["delivery", "verification"] as const)
+    assert.throws(() => approve({ ...complete, [stage]: { ...complete[stage],
+      contract_source: { ...complete[stage].contract_source, source_blob: base } } }), /bind the contract at proposal head/);
+  for (const timestamp of [verifiedAt, stamp])
+    assert.throws(() => approve({ ...complete, delivery: { ...complete.delivery, timestamp } }), /strictly after the latest Builder 004/);
+  for (const timestamp of [earlier, verifiedAt])
+    assert.throws(() => approve(complete, timestamp), /strictly after the Verifier 006/);
+  const previous = { timestamp: stamp, event_id: "01M8Z9WC928HS1DCPZ32J15F86", hash };
+  assert.doesNotThrow(() => assertApprovalPrerequisites("B3", stamp, complete, { ...previous, timestamp: earlier }));
+  for (const timestamp of [stamp, "2026-12-04T14:01:00.001Z"])
+    assert.throws(() => assertApprovalPrerequisites("B3", stamp, complete, { ...previous, timestamp }), /strictly after the latest control-thread/);
+  const [a1, a2, b1] = complete.dependencies;
+  const dependency = (latest: ApprovalPrerequisites["dependencies"][number]["latest"]) =>
+    ({ ...complete, dependencies: [a1, a2, { ...b1, latest }] });
+  for (const latest of [undefined, { ...b1.latest, writer_role: "builder" }, { ...b1.latest, lane_coordinate: "A2" },
+    { ...b1.latest, receipt_class: "B9-CLASS-005 / DECISION_RECEIPT" }, { ...b1.latest, lane_status: "HOLD" }])
+    assert.throws(() => approve(dependency(latest)), /accept dependency B1/);
+  for (const timestamp of [stamp, "2026-12-04T14:01:00.001Z"])
+    assert.throws(() => approve(dependency({ ...b1.latest, timestamp })), /strictly after acceptance of dependency B1/);
 });
 
 test("B3 approval rejects invalid decisions, unpinned sources and non-increasing predecessors", () => {
@@ -144,7 +197,7 @@ test("B3 C1 handoff queues a closed read-only packet bound to the signed evidenc
     const own = Object.hasOwn(prototype, "seat_topology") ? { no_execution_guarantee: true } : { seat_topology: "two-seat" };
     assert.throws(() => checkDryRunPlan(Object.assign(Object.create(prototype), own)), /non-executing two-seat plan/);
   }
-  const request = { ...input, lane: "C1", contract: { ...source, path: laneContract("C1") } };
+  const request = { ...input, lane: "C1", contract: { ...source, path: laneContract("C1") }, prerequisites: stages("C1") };
   const receipt = attachSignature(prepareApproval({ ...request, decision: "APPROVE" }), fingerprint, armor);
   const packet = signedDispatchPacket(receipt, evidence, base);
   assert.equal(packet.repo_mutations_authorized, false);
@@ -289,4 +342,74 @@ test("B3 proposal and plan bindings inspect only exact local commits and regular
   syncBuiltinESMExports();
   try { assert.throws(() => bindEvidence(bare, pinned, "plan.json"), /regular blob/); }
   finally { wrongBlob.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("B3 proposal reads the latest prerequisite streams and dependency list at the exact head", async t => {
+  const checkout = fixture(t);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: "pipe" }).trim();
+  const write = (file: string, bytes: string) => {
+    const path = join(checkout, file);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, bytes);
+  };
+  const commit = (message: string) => {
+    git("add", ".");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", message);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "--quiet", "-b", "main");
+  write(laneContract("B3"), "depends_on: [A1]\n");
+  write(laneContract("A1"), "depends_on: []\n");
+  const pinned = commit("contracts");
+  const b3 = bindEvidence(checkout, pinned, laneContract("B3"));
+  const a1 = bindEvidence(checkout, pinned, laneContract("A1"));
+  const hold = prepareApproval({ ...input, contract: b3, decision: "HOLD" });
+  const { contractCommittedAt } = readLane(checkout, pinned, pinned, "B3");
+  const event = { ...hold, timestamp: contractCommittedAt };
+  const request = { repository: checkout, expectedBaseSha: pinned, expectedHeadSha: pinned, branch: "proposal" };
+  const writer = { role: "control-thread", principalId: principal, actorId: principal } as const;
+  await assert.rejects(appendApproval({ ...request, event }, writer), /Expected an isolated bare proposal repository/);
+  await assert.rejects(appendApproval({ ...request, event: { ...event, receipt_class: acceptanceClass, lane_status: "ACCEPTED" } }, writer),
+    /requires a Builder 004 for B3/);
+  const writeEvent = (receipt: typeof input.contract, lane: string, timestamp: string, update: Record<string, unknown>) => {
+    const draft = prepareApproval({ ...input, lane, contract: receipt, timestamp, decision: "HOLD" });
+    const event = { ...draft, ...update };
+    write(ledgerEventPath(event), canonicalJson(event) + "\n");
+  };
+  const builder = { writer_role: "builder", principal_id: "ChatGPT / Codex",
+    actor_id: "JAI::DEV::BUILDER::GPT-6::UNDECLARED::2026-12-04", lane_status: "DELIVERED" };
+  const verifier = { writer_role: "verifier", principal_id: "Claude",
+    actor_id: "JAI::DEV::VERIFIER::CLAUDE::UNDECLARED::2026-12-04", lane_status: "VERIFIED" };
+  writeEvent(b3, "B3", earlier, { ...builder, receipt_class: deliveryClass });
+  writeEvent(b3, "B3", verifiedAt, { ...verifier, receipt_class: verificationClass });
+  writeEvent(a1, "A1", earlier, { receipt_class: acceptanceClass, lane_status: "ACCEPTED" });
+  const ready = commit("verified and accepted");
+  const approval = (head: string) => assertApprovalPrerequisites("B3", stamp,
+    readLane(checkout, pinned, head, "B3", "APPROVE").prerequisites);
+  assert.doesNotThrow(() => approval(ready));
+  writeEvent(b3, "B3", "2026-12-04T14:00:31.000Z", { ...builder, receipt_class: "B9-CLASS-002 / OBSERVATION_RECEIPT" });
+  writeEvent(b3, "B3", "2026-12-04T14:00:32.000Z", { ...verifier, receipt_class: "B9-CLASS-002 / OBSERVATION_RECEIPT" });
+  assert.doesNotThrow(() => approval(commit("later nonstage observations")));
+  writeEvent(b3, "B3", "2026-12-04T14:00:33.000Z", { ...builder, receipt_class: deliveryClass });
+  assert.throws(() => approval(commit("new builder cycle")), /strictly after the latest Builder 004/);
+  writeEvent(b3, "B3", "2026-12-04T14:00:34.000Z", { ...verifier, receipt_class: verificationClass, lane_status: "HOLD" });
+  assert.throws(() => approval(commit("verification held")), /requires a VERIFIED Verifier 006/);
+  writeEvent(b3, "B3", "2026-12-04T14:00:35.000Z", { ...verifier, receipt_class: verificationClass });
+  writeEvent(a1, "A1", verifiedAt, {});
+  assert.throws(() => approval(commit("dependency now held")), /accept dependency A1/);
+  write(laneContract("B3"), "depends_on: [B2]\n");
+  const changedContract = commit("head contract changed");
+  const state = readLane(checkout, pinned, changedContract, "B3", "APPROVE").prerequisites;
+  assert.deepEqual(state?.dependencies.map(row => row.lane), ["B2"]);
+  assert.throws(() => approval(changedContract), /bind the contract at proposal head/);
+  write(laneContract("B3"), "depends_on: A1\n");
+  const invalidContract = commit("invalid dependency declaration");
+  assert.throws(() => approval(invalidContract), /Expected depends_on array/);
+  write(laneContract("B3"), 'depends_on: ["../A1"]\n');
+  assert.throws(() => approval(commit("unsafe dependency coordinate")), /Invalid lane coordinate/);
+  write(laneContract("B3"), "depends_on: [A1]\n");
+  writeEvent(b3, "B3", "2026-12-04T14:00:36.000Z", { ...verifier, receipt_class: verificationClass,
+    actor_id: "JAI::DEV::BUILDER::GPT-6::UNDECLARED::2026-12-04" });
+  assert.throws(() => approval(commit("wrong stage actor")), /seat/i);
+  assert.throws(() => readLane(checkout, pinned, "HEAD", "B3", "APPROVE"), /exact commit SHA/);
 });

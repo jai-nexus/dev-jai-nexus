@@ -56,7 +56,7 @@ async function main() {
   } else if (values["spool-root"] || values.mailbox) {
     throw new Error("Spool options require a pinned C1 plan");
   }
-  const laneState = repo.readLane(proposal.repository, proposal.expectedBaseSha, proposal.expectedHeadSha, lane);
+  const laneState = repo.readLane(proposal.repository, proposal.expectedBaseSha, proposal.expectedHeadSha, lane, decision);
   const event = approval.prepareApproval({ lane, decision, evidence, ...laneState, timestamp: new Date().toISOString(),
     clock: values["clock-file"] ? repo.readClockFile(values["clock-file"]) : undefined });
   const hash = receiptHash(event);
@@ -80,8 +80,7 @@ async function main() {
     signed = approval.attachSignature(event, keyFingerprint, readFileSync(input + ".sig", "ascii").replace(/\r\n/g, "\n"));
   } finally { rmSync(temp, { recursive: true, force: true, maxRetries: 3 }); }
   const packet = plan ? approval.signedDispatchPacket(signed, plan, proposal.expectedBaseSha) : undefined;
-  const { appendReceipt } = await tsImport("../src/lib/controlPlane/receiptLedger/receiptLedger.ts", import.meta.url);
-  const committed = await appendReceipt({ ...proposal, event: signed }, writer);
+  const committed = await repo.appendApproval({ ...proposal, event: signed }, writer);
   if (!committed.appended) throw new Error("Approval replay refused");
   console.log(JSON.stringify({ ...committed, packet }));
   if (packet) await spool.enqueue(values.mailbox, packet, { currentBaseSha: proposal.expectedBaseSha });

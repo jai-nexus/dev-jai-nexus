@@ -12,6 +12,8 @@ The terminal prints the full receipt preview and the signing digest. The operato
 
 The receipt grants no execution authority. The existing ledger append validates the SSH signature against pinned enrollment and atomically compares both Git refs. The terminal performs no integration, push, or branch deletion. Agent and portal entry points have no signing route.
 
+APPROVE reads the exact proposal head before prompting and again before appending. It requires the latest Builder 004 and latest Verifier 006, both bound to the contract blob at that head. The 006 must say VERIFIED and be strictly later than the 004. Each lane named in that head's `depends_on` must have an ACCEPTED 007 as its latest control-thread receipt. Any later HOLD blocks the dependency. Frozen W1 and signed W2 acceptances are eligible when the ledger validator accepts them. The approval timestamp must be strictly later than the verification, all dependency acceptances, and the target lane's prior control-thread receipt. HOLD and REWORK can be recorded before delivery or verification.
+
 Supply `--clock-file` with the `founder_clock` object from B1 to record `MEASURED` and `SPOOL_INSTRUMENTED`. An omitted clock records `UNMEASURED` and `null`. A supplied clock must contain positive active time.
 
 ## C1 signed handoff

@@ -7,13 +7,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { canonicalJson, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
-import { appendReceipt } from "../receiptLedger/receiptLedger";
-import { attachSignature, digestBytes, laneContract, namespace, prepareApproval, principal, programPath } from "./approval";
-import { bindEvidence, readLane, readProposal } from "./repository";
+import { attachSignature, deliveryClass, digestBytes, laneContract, namespace, prepareApproval, principal, programPath, verificationClass } from "./approval";
+import { appendApproval, bindEvidence, readLane, readProposal } from "./repository";
 
 const sourceRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 
-test("B3 appends a signed HOLD, REWORK and APPROVE on a disposable W2 proposal", { timeout: 285_000 }, async t => {
+test("B3 append blocks a signed premature B4 approval and accepts a verified B3 delivery", { timeout: 285_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "b3-"));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const checkout = join(dir, "w"), bare = join(dir, "r.git"), key = join(dir, "ephemeral");
@@ -60,6 +59,22 @@ test("B3 appends a signed HOLD, REWORK and APPROVE on a disposable W2 proposal",
   const allowedDigest = createHash("sha256").update(allowed).digest("hex");
   const at = Date.now() + 5000;
   const stamp = (offset: number) => new Date(at + offset).toISOString();
+  const fresh = () => new Date(Math.max(Date.now() + 20, at + 20)).toISOString();
+  const writeStages = (lane: string, deliveredAt: string, verifiedAt: string) => {
+    const contract = bindEvidence(checkout, bootstrap, laneContract(lane));
+    const stages = [
+      ["builder", "ChatGPT / Codex", "GPT-6", deliveryClass, "DELIVERED", deliveredAt],
+      ["verifier", "Claude", "CLAUDE", verificationClass, "VERIFIED", verifiedAt],
+    ] as const;
+    for (const [role, modelPrincipal, actor, receipt_class, lane_status, timestamp] of stages) {
+      const draft = prepareApproval({ lane, decision: "HOLD", contract, evidence: [contract],
+        timestamp, contractCommittedAt: stamp(-5000) });
+      const event = { ...draft, writer_role: role, principal_id: modelPrincipal,
+        actor_id: "JAI::DEV::" + role.toUpperCase() + "::" + actor + "::UNDECLARED::2026-12-04",
+        receipt_class, lane_status, founder_minutes_status: "NOT_APPLICABLE" };
+      write(ledgerEventPath(event), canonicalJson(event) + "\n");
+    }
+  };
   const a2Contract = bindEvidence(checkout, bootstrap, laneContract("A2"));
   const a2 = { lane: "A2", contract: a2Contract, evidence: [a2Contract], contractCommittedAt: stamp(-5000) };
   const enrollmentPayload = { ...prepareApproval({ ...a2, decision: "HOLD", timestamp: stamp(0) }),
@@ -69,33 +84,60 @@ test("B3 appends a signed HOLD, REWORK and APPROVE on a disposable W2 proposal",
   write(registryPath, JSON.stringify(registry) + "\n");
   write("config/identity/allowed_signers", allowed);
   write(ledgerEventPath(enrollment), canonicalJson(enrollment) + "\n");
-  commit("Enroll disposable key with its signed decision");
+  writeStages("A2", stamp(-4), stamp(-3));
+  const enrolled = commit("Enroll disposable key with its signed decision");
 
-  const anchor = signing(prepareApproval({ ...a2, decision: "APPROVE", timestamp: stamp(1),
-    previous: { timestamp: enrollment.timestamp, event_id: enrollment.event_id, hash: receiptHash(enrollment) } }), "anchor");
+  const anchor = signing(prepareApproval({ ...readLane(checkout, bootstrap, enrolled, "A2", "APPROVE"),
+    lane: "A2", evidence: [a2Contract], decision: "APPROVE", timestamp: stamp(1) }), "anchor");
   const anchorPath = ledgerEventPath(anchor);
   write(anchorPath, canonicalJson(anchor) + "\n");
   write("config/identity/attestation-effective.json", canonicalJson({ effective_from_utc: anchor.timestamp, derivation: "A2_007",
     governing_receipt: { class: "007", stream_path: anchorPath, ulid: anchor.event_id, receipt_hash: receiptHash(anchor) } }) + "\n");
-  const base = commit("Commit the signed fixture anchor and its mirror");
+  writeStages("B1", stamp(2), stamp(3));
+  const anchored = commit("Commit the signed fixture anchor, its mirror, and verified B1 stages");
+  const b1 = readLane(checkout, bootstrap, anchored, "B1", "APPROVE");
+  const acceptedB1 = signing(prepareApproval({ ...b1, lane: "B1", decision: "APPROVE", evidence: [b1.contract],
+    timestamp: stamp(4) }), "b1-accepted");
+  write(ledgerEventPath(acceptedB1), canonicalJson(acceptedB1) + "\n");
+  const base = commit("Accept B1 with the disposable key");
 
   git(dir, "clone", "--quiet", "--bare", checkout, bare);
   git(bare, "branch", "proposal", base);
-  let head = base;
   const context = { role: "control-thread", principalId: principal, actorId: principal } as const;
-  for (const [index, decision] of (["HOLD", "REWORK", "APPROVE"] as const).entries()) {
-    const proposal = readProposal(bare, "proposal", base, head);
-    const lane = readLane(bare, base, head, "B3");
-    const clock = index === 0 ? undefined : { start: stamp(-1000), stop: stamp(0), source: "SPOOL_INSTRUMENTED", excluded_idle_seconds: 0 };
-    const event = prepareApproval({ lane: "B3", decision, ...lane, timestamp: stamp(index + 20), evidence: [lane.contract], clock });
-    const signed = signing(event, decision);
-    const result = await appendReceipt({ ...proposal, event: signed }, context);
-    assert.equal(result.appended, true);
-    assert.equal(result.hash, receiptHash(signed));
-    assert.equal(git(bare, "rev-parse", result.head + "^"), head);
-    assert.equal(git(bare, "show", result.head + ":" + result.path), canonicalJson(signed));
-    head = result.head;
-  }
+  const proposal = readProposal(bare, "proposal", base, base);
+  const b4 = readLane(bare, base, base, "B4", "APPROVE");
+  const b4Input = { ...b4, lane: "B4", evidence: [b4.contract], timestamp: fresh() };
+  assert.throws(() => prepareApproval({ ...b4Input, decision: "APPROVE" }), /requires a Builder 004 for B4/);
+  const premature = signing({ ...prepareApproval({ ...b4Input, decision: "HOLD" }),
+    receipt_class: "B9-CLASS-007 / CONTROL_ACCEPTANCE_RECEIPT", lane_status: "ACCEPTED", rework_count_delta: 0 }, "premature-b4");
+  await assert.rejects(appendApproval({ ...proposal, event: premature }, context), /requires a Builder 004 for B4/);
+  assert.equal(git(bare, "rev-parse", "main", "proposal"), base + "\n" + base);
+
+  const b3 = readLane(bare, base, base, "B3", "HOLD");
+  const hold = signing(prepareApproval({ ...b3, lane: "B3", decision: "HOLD", timestamp: fresh(),
+    evidence: [b3.contract] }), "hold");
+  const held = await appendApproval({ ...proposal, event: hold }, context);
+  assert.equal(held.appended, true);
+  assert.equal(held.hash, receiptHash(hold));
+  git(checkout, "fetch", "--quiet", bare, "refs/heads/proposal");
+  git(checkout, "checkout", "--quiet", "--detach", "FETCH_HEAD");
+  const deliveredAt = fresh();
+  const verifiedAt = new Date(Date.parse(deliveredAt) + 1).toISOString();
+  writeStages("B3", deliveredAt, verifiedAt);
+  const staged = commit("Add the current B3 Builder delivery and Verifier verification");
+  git(bare, "fetch", "--quiet", checkout, "HEAD:refs/heads/proposal");
+  const ready = readLane(bare, base, staged, "B3", "APPROVE");
+  assert.deepEqual(ready.prerequisites?.dependencies.map(row => row.latest?.lane_status), ["ACCEPTED", "ACCEPTED", "ACCEPTED"]);
+  const approval = signing(prepareApproval({ ...ready, lane: "B3", decision: "APPROVE",
+    timestamp: new Date(Date.parse(verifiedAt) + 1).toISOString(), evidence: [ready.contract] }), "approval");
+  const accepted = await appendApproval({ ...readProposal(bare, "proposal", base, staged), event: approval }, context);
+  assert.equal(accepted.appended, true);
+  assert.equal(accepted.hash, receiptHash(approval));
+  assert.equal(git(bare, "rev-parse", accepted.head + "^"), staged);
+  assert.equal(git(bare, "show", accepted.head + ":" + accepted.path), canonicalJson(approval));
+  await assert.rejects(appendApproval({ ...readProposal(bare, "proposal", base, accepted.head), event: approval }, context),
+    /strictly after the latest control-thread receipt/);
+  assert.equal(git(bare, "rev-parse", "proposal"), accepted.head);
   assert.equal(git(bare, "rev-parse", "main"), base);
   assert.equal(git(bare, "rev-list", "--count", base + "..proposal"), "3");
   assert.match(git(bare, "worktree", "list", "--porcelain"), /bare/);
