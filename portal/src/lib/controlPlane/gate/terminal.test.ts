@@ -55,6 +55,13 @@ test("B3 terminal CLI confirms before SSH, confines options and publishes only a
   assert.match(verify.stdout, /clock-read/);
   assert.match(verify.stdout, /signed[\s\S]*seat-appended/);
   assert.match(verify.stdout, /"attested_payload_hash"/);
+  const parentKey = run(["B3", "HOLD", ...set("--key", dir)]);
+  assert.equal(parentKey.status, 0, parentKey.stderr || String(parentKey.error));
+  if (process.platform === "win32") {
+    const drive = repo.toUpperCase().startsWith("Z:") || root.toUpperCase().startsWith("Z:") ? "Y:" : "Z:";
+    const otherDrive = run(["B3", "HOLD", ...set("--key", drive + "/fixture-key")]);
+    assert.equal(otherDrive.status, 0, otherDrive.stderr || String(otherDrive.error));
+  }
   const positivePlan = run(["C1", "APPROVE", ...fixed, "--plan", "docs/plan.json", "--spool-root", spool, "--mailbox", "fixture"]);
   assert.equal(positivePlan.status, 0, positivePlan.stderr || String(positivePlan.error));
   assert.match(positivePlan.stdout, /plan-checked[\s\S]*spool-inspected[\s\S]*seat-appended[\s\S]*enqueued/);

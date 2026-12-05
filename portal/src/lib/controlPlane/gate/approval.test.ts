@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import childProcess, { execFileSync, spawnSync } from "node:child_process";
 import fs, { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { assertWriterIdentity, canonicalJson, ledgerEventPath, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
 import { attachSignature, checkDryRunPlan, decisionOf, digestBytes, evidencePath, exactBase, laneContract,
-  namespace, prepareApproval, principal, signedDispatchPacket, signerFingerprint } from "./approval";
+  namespace, prepareApproval, principal, programPath, signedDispatchPacket, signerFingerprint } from "./approval";
 import { bindEvidence, localPath, readClockFile, readLane, readPlan, readProposal, requireConfirmation, requireTerminal } from "./repository";
 import { LocalSpool } from "../spool/spool";
 
@@ -18,7 +18,7 @@ const armor = "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\
 const stamp = "2026-12-04T14:01:00.000Z";
 const earlier = "2026-12-04T14:00:00.000Z";
 const evidence = { path: "docs/reference/fixture.json", source_commit: base, source_blob: blob };
-const source = { path: laneContract("B3"), source_commit: base, source_blob: blob };
+const source = { path: ".nexus/programs/" + programPath + "/lanes/B3/contract.yaml", source_commit: base, source_blob: blob };
 const clock = { start: earlier, stop: stamp, source: "SPOOL_INSTRUMENTED", excluded_idle_seconds: 15 };
 const input = { lane: "B3", contract: source, evidence: [evidence], contractCommittedAt: earlier, timestamp: stamp };
 const root = fileURLToPath(new URL("../../../../../", import.meta.url));
@@ -226,6 +226,7 @@ test("B3 proposal and plan bindings inspect only exact local commits and regular
   mkdirSync(join(contract, ".."), { recursive: true });
   writeFileSync(contract, "fixture\n");
   writeFileSync(join(checkout, "plan.json"), JSON.stringify({ no_execution_guarantee: true, seat_topology: "two-seat" }));
+  writeFileSync(join(checkout, "bounded.json"), "{}" + " ".repeat(999_998));
   writeFileSync(join(checkout, "too-big.json"), " ".repeat(1_000_001));
   git(checkout, "add", ".");
   git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "fixture");
@@ -245,6 +246,7 @@ test("B3 proposal and plan bindings inspect only exact local commits and regular
   assert.doesNotThrow(() => checkDryRunPlan(readPlan(bare, plan)));
   assert.throws(() => bindEvidence(bare, pinned, "missing.json"), /regular blob/);
   assert.throws(() => bindEvidence(bare, pinned, ".nexus"), /regular blob/);
+  assert.deepEqual(readPlan(bare, bindEvidence(bare, pinned, "bounded.json")), {});
   assert.throws(() => readPlan(bare, bindEvidence(bare, pinned, "too-big.json")), /size limit/);
   const lane = readLane(bare, pinned, pinned, "B3");
   assert.equal(lane.contract.path, laneContract("B3"));
@@ -265,4 +267,26 @@ test("B3 proposal and plan bindings inspect only exact local commits and regular
   const linkedWorktree = join(dir, "linked");
   git(bare, "worktree", "add", "--quiet", linkedWorktree, "proposal");
   assert.throws(() => readProposal(bare, "proposal", pinned, pinned), /isolated bare proposal/);
+
+  assert.equal(process.env.B3_FIXTURE_CANARY, undefined);
+  assert.equal(process.env.GIT_B3_FIXTURE_CANARY, undefined);
+  process.env.B3_FIXTURE_CANARY = "retain";
+  process.env.GIT_B3_FIXTURE_CANARY = "strip";
+  const gitSpy = t.mock.method(childProcess, "execFileSync");
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(bindEvidence(bare, pinned, "plan.json"), plan);
+    const options = gitSpy.mock.calls[0].arguments[2] as unknown as { env: NodeJS.ProcessEnv };
+    assert.equal(options.env.B3_FIXTURE_CANARY, "retain");
+    assert.equal(options.env.GIT_B3_FIXTURE_CANARY, undefined);
+  } finally {
+    gitSpy.mock.restore();
+    syncBuiltinESMExports();
+    delete process.env.B3_FIXTURE_CANARY;
+    delete process.env.GIT_B3_FIXTURE_CANARY;
+  }
+  const wrongBlob = t.mock.method(childProcess, "execFileSync", () => `100644 blob ${blob}\tother.json\0`);
+  syncBuiltinESMExports();
+  try { assert.throws(() => bindEvidence(bare, pinned, "plan.json"), /regular blob/); }
+  finally { wrongBlob.mock.restore(); syncBuiltinESMExports(); }
 });
