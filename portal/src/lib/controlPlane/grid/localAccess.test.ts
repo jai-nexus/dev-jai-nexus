@@ -28,7 +28,9 @@ test("B4 rejects absent or malformed peer secrets before consulting headers and 
       get: () => assert.fail("Unexpected header read"),
     }, "operation", noSession), 404);
   }
-  for (const email of ["control@example.test trailing", "control@example.test\n"]) {
+  headers.set(peerHeader, socketProof("ab", "operation"));
+  assert.equal(await gridAccess({ ...env, JAI_GRID_PEER_SECRET: "ab" }, headers, "operation", noSession), 404);
+  for (const email of ["control@example.test trailing", "control@example.test\n", "prefix control@example.test"]) {
     assert.equal(await gridAccess({ ...env, JAI_GRID_CONTROL_THREAD_EMAIL: email }, operation(), "operation", noSession), 404);
   }
 });

@@ -43,4 +43,6 @@ Select **Load file** to see the draft and its saved diff. **Save draft** applies
 
 ## Verification
 
-Run the repository's Format 2 validator, required control-plane test discovery and runner, TypeScript, ESLint and workspace build. B4 suites use in-process Request objects, disposable Git worktrees, and a fixture executable for the launcher. They cover the peer and session fences, operation payloads, linked worktree identity, file and draft checks, concurrency checks, B1 display input, and the terminal launch boundary. These checks use zero persistent HTTP or TCP listeners.
+Run the repository's Format 2 validator, required control-plane test discovery and runner, TypeScript, ESLint and workspace build. B4 suites use in-process Request objects, disposable Git worktrees, and a fixture executable for the launcher. They cover the peer and session fences, operation payloads, linked worktree identity, file and draft checks, concurrency checks, B1 display input, and the terminal launch boundary. These checks use zero live TCP listeners.
+
+The one-line direct-run guard, `if (isDirectExecution(process.argv[1])) await runGridMain(process)`, has an accepted gap in end-to-end server coverage. The B4 verification fence excludes spawning a live listening server process. The suites call `runGridMain` and `runGridServer` with injected server primitives to exercise CLI startup, request and upgrade filtering, and signal and exit cleanup.

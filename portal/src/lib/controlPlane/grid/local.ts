@@ -30,6 +30,24 @@ type GridServerDependencies = {
   };
   onExit(cleanup: () => void): void;
 };
+type GridProcess = {
+  argv: readonly string[];
+  env: NodeJS.ProcessEnv;
+  stdin: { isTTY?: boolean };
+  stdout: { isTTY?: boolean };
+  on(event: "exit" | "SIGINT" | "SIGTERM", listener: () => void): void;
+  exit(code: number): void;
+};
+type GridMainDependencies = Omit<GridServerDependencies, "registration" | "onExit">;
+
+const defaultGridDependencies: GridMainDependencies = {
+  source: fileURLToPath(new URL("../../../../../", import.meta.url)).replace(/\/$/u, ""),
+  createServer,
+  async createNext(options) {
+    const { default: next } = await import("next");
+    return next(options);
+  },
+};
 
 export const gridListener = { host: gridHost, port: gridPort, requestTimeout: 15_000 } as const;
 
@@ -98,31 +116,27 @@ export async function runGridServer(env: NodeJS.ProcessEnv, deps: GridServerDepe
   server.listen(port, host, () => console.log(`B4 Grid listening on ${gridAuthority}${gridPage}`));
 }
 
-async function main(args: string[]) {
-  const env = process.env;
-  const startup = gridStartup(env, args);
-  const source = fileURLToPath(new URL("../../../../../", import.meta.url)).replace(/\/$/u, "");
-  if (startup.mode === "launch") {
-    await launchIde(source, startup.target, env, Boolean(process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY));
-    return;
-  }
+export async function runGridMain(proc: GridProcess, serverDeps: GridMainDependencies = defaultGridDependencies) {
+  try {
+    const startup = gridStartup(proc.env, proc.argv.slice(2));
+    if (startup.mode === "launch") {
+      await launchIde(serverDeps.source, startup.target, proc.env, Boolean(proc.stdin.isTTY && proc.stdout.isTTY));
+      return;
+    }
 
-  const registration = registerGridWorktree(source, startup);
-  process.once("SIGINT", () => process.exit(130));
-  process.once("SIGTERM", () => process.exit(143));
-  await runGridServer(env, {
-    source, registration, createServer,
-    async createNext(options) {
-      const { default: next } = await import("next");
-      return next(options);
-    },
-    onExit: cleanup => { process.once("exit", cleanup); },
-  });
-}
-
-if (isDirectExecution(process.argv[1])) {
-  void main(process.argv.slice(2)).catch(error => {
+    const registration = registerGridWorktree(serverDeps.source, startup);
+    await runGridServer(proc.env, {
+      ...serverDeps, registration,
+      onExit(cleanup) {
+        proc.on("exit", cleanup);
+        proc.on("SIGINT", () => { cleanup(); proc.exit(130); });
+        proc.on("SIGTERM", () => { cleanup(); proc.exit(143); });
+      },
+    });
+  } catch (error) {
     console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
+    proc.exit(1);
+  }
 }
+
+if (isDirectExecution(process.argv[1])) await runGridMain(process);
