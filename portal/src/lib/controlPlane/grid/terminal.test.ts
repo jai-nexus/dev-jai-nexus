@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import subprocess from "node:child_process";
-import fs, { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
@@ -65,6 +65,17 @@ test("B4 pins tracked regular UTF-8 Git blobs and scrubs inherited Git variables
     });
   }
   for (const key of Object.keys(poison)) assert.equal(Object.hasOwn(gitEnvironment(), key), false);
+  assert.deepEqual(gitEnvironment(), {
+    PATH: "/usr/bin:/bin",
+    NODE_ENV: "development",
+    LC_ALL: "C",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_ALLOW_PROTOCOL: "",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_TERMINAL_PROMPT: "0",
+  });
   assert.equal(prepareRegistration(source, target, ["notes.txt"]).head, head);
   for (const paths of [[], ["notes.txt", "notes.txt"], Array.from({ length: 33 }, (_, i) => String(i))]) {
     assert.throws(() => prepareRegistration(source, target, paths), /distinct branch files/);
@@ -74,6 +85,10 @@ test("B4 pins tracked regular UTF-8 Git blobs and scrubs inherited Git variables
   }
   assert.throws(() => prepareRegistration(source, target, ["oversize.txt"]), /Git blob exceeds/);
   assert.throws(() => prepareRegistration(source, target, ["binary.txt"]), /UTF-8/);
+  const tracked = join(target, "notes.txt");
+  linkSync(tracked, join(area, "hard-linked-notes.txt"));
+  assert.equal(statSync(tracked).nlink, 2);
+  assert.throws(() => prepareRegistration(source, target, ["notes.txt"]), { status: 400, message: "A regular file with one link is required." });
 });
 
 test("B4 reads literal Git paths, ignores replacement refs and enforces the exact Git limits", context => {
@@ -206,7 +221,16 @@ fs.renameSync(${JSON.stringify(proof + ".tmp")}, ${JSON.stringify(proof)});
   }
   chmodSync(ide, 0o600);
   await assert.rejects(() => launchIde(source, target, env, true), /installed jai-ide/);
+  chmodSync(ide, 0o611);
+  await assert.rejects(() => launchIde(source, target, env, true), /installed jai-ide/);
   chmodSync(ide, 0o700);
+  const sshDir = join(area, ".ssh");
+  mkdirSync(sshDir);
+  const sshIde = join(sshDir, "jai-ide");
+  writeFileSync(sshIde, readFileSync(ide), { mode: 0o700 });
+  await assert.rejects(() => launchIde(source, target, { ...env, JAI_GRID_IDE: sshIde }, true), {
+    status: 400, message: "Use a contained worktree-relative file path.",
+  });
   const alternate = join(area, "alternate");
   mkdirSync(alternate);
   const replacement = join(alternate, "jai-ide");

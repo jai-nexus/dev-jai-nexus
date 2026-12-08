@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { LocalSpool } from "../spool/spool";
-import { filterGridRequests, filterGridUpgrades, gridListener, gridStartup, isDirectExecution, registerGridWorktree, removeRegistrationArea } from "./local";
+import { filterGridRequests, filterGridUpgrades, gridListener, gridStartup, isDirectExecution, registerGridWorktree, removeRegistrationArea, runGridServer } from "./local";
 import { peerHeader, socketProof } from "./localAccess";
 import { gitFixture } from "./testFixture";
+import { sha256 } from "./worktree";
 
 const secret = "a".repeat(64);
 const env = {
@@ -55,6 +56,11 @@ test("B4 registers the optional spool snapshot at startup", async context => {
   assert.equal(config.spool, undefined);
   const withSpool = registerGridWorktree(source, { ...data, spool: { root, mailbox: "control" } });
   assert.deepEqual(withSpool.spool, { head: null, count: 0, entries: [] });
+  const sshRoot = join(area, ".ssh", "spool");
+  mkdirSync(sshRoot, { recursive: true });
+  assert.throws(() => registerGridWorktree(source, { ...data, spool: { root: sshRoot, mailbox: "control" } }), {
+    status: 400, message: "Use a contained worktree-relative file path.",
+  });
 });
 
 test("B4 direct execution selects the requested launch or serve path without opening a listener", () => {
@@ -93,6 +99,70 @@ function request(peer: string, host: string, proxyHeaders = {}) {
   incoming.headers = { host, [peerHeader]: "untrusted", ...proxyHeaders };
   return incoming;
 }
+
+test("B4 wires Next, the loopback listener, and exit cleanup through injected server primitives", async context => {
+  const { source, target } = gitFixture(context);
+  const startup = gridStartup({ ...env, JAI_GRID_WORKTREE: target }, ["serve", "notes.txt"]);
+  assert.equal(startup.mode, "serve");
+  const registration = registerGridWorktree(source, startup);
+  const active: NodeJS.ProcessEnv = { ...env };
+  const steps: string[] = [];
+  let cleanup!: () => void;
+  const consoleLog = context.mock.method(console, "log", () => {});
+  await runGridServer(active, {
+    source, registration,
+    onExit(handler) {
+      steps.push("exit cleanup registered");
+      cleanup = handler;
+      context.after(handler);
+    },
+    async createNext(options) {
+      steps.push("Next created");
+      assert.deepEqual(options, { dev: true, hostname: "127.0.0.1", port: 3214, dir: join(source, "portal") });
+      assert.ok(active.JAI_GRID_REGISTRATION);
+      assert.ok(active.JAI_GRID_PEER_SECRET);
+      assert.match(active.JAI_GRID_PEER_SECRET, /^[a-f0-9]{64}$/u);
+      const manifest = readFileSync(active.JAI_GRID_REGISTRATION);
+      assert.equal(active.JAI_GRID_REGISTRATION_SHA256, sha256(manifest));
+      assert.deepEqual(JSON.parse(manifest.toString()), registration);
+      assert.equal(statSync(dirname(active.JAI_GRID_REGISTRATION)).mode & 0o777, 0o700);
+      assert.equal(statSync(active.JAI_GRID_REGISTRATION).mode & 0o777, 0o600);
+      return {
+        async prepare() { steps.push("Next prepared"); },
+        getRequestHandler: () => () => { steps.push("HTTP forwarded"); },
+        getUpgradeHandler: () => () => { steps.push("upgrade forwarded"); },
+      };
+    },
+    createServer(handle) {
+      steps.push("HTTP wired");
+      const incoming = request("127.0.0.1", "127.0.0.1:3214");
+      handle(incoming, new ServerResponse(incoming));
+      incoming.socket.destroy();
+      return {
+        requestTimeout: 0,
+        on(event, upgrade) {
+          assert.equal(event, "upgrade");
+          const incoming = request("127.0.0.1", "127.0.0.1:3214");
+          upgrade(incoming, incoming.socket, Buffer.alloc(0));
+          incoming.socket.destroy();
+        },
+        listen(port, host, ready) {
+          steps.push("loopback bind requested");
+          assert.equal(this.requestTimeout, 15000);
+          assert.equal(port, 3214);
+          assert.equal(host, "127.0.0.1");
+          ready();
+        },
+      };
+    },
+  });
+  assert.deepEqual(steps, ["exit cleanup registered", "Next created", "Next prepared", "HTTP wired", "HTTP forwarded", "upgrade forwarded", "loopback bind requested"]);
+  assert.deepEqual(consoleLog.mock.calls.map(call => call.arguments), [["B4 Grid listening on 127.0.0.1:3214/operator/grid"]]);
+  const manifest = active.JAI_GRID_REGISTRATION;
+  assert.ok(manifest);
+  cleanup();
+  assert.equal(existsSync(dirname(manifest)), false);
+});
 
 test("B4 HTTP and upgrade filters enforce the same boundary with unconnected sockets", () => {
   const authority = "127.0.0.1:3214";

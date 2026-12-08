@@ -64,7 +64,7 @@ export async function handleGridOperation(request: Request, env: Readonly<Record
       return json(worktreeFile(registration(env), data.path));
     }
     if (data.operation === "save" && fields === 4 && typeof data.path === "string" &&
-        typeof data.draft === "string" && typeof data.version === "string" && /^[a-f0-9]{64}$/u.test(data.version)) {
+        typeof data.draft === "string" && typeof data.version === "string" && /^[a-f0-9]{64}(?![\s\S])/u.test(data.version)) {
       return json(worktreeFile(registration(env), data.path, { draft: data.draft, version: data.version }));
     }
     throw new GridFault(400, "Unknown or malformed worktree operation.");

@@ -1,6 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { LocalSpool } from "../spool/spool";
 import { localDevelopment } from "./localAccess";
@@ -98,7 +97,7 @@ function launcher(worktree: Worktree, binary: string) {
   const { root, metadata } = worktree;
   const repo = dirname(dirname(dirname(metadata)));
   if (basename(binary) !== "jai-ide" || binary.startsWith(root + "/") || binary.startsWith(repo + "/") ||
-      !(localExecutableMode(binary) & (constants.S_IXUSR | constants.S_IXGRP | constants.S_IXOTH))) {
+      (localExecutableMode(binary) & 0o100) === 0) {
     throw new GridFault(400, "Configure an installed jai-ide executable outside the checkout.");
   }
   assertWorktree(worktree);

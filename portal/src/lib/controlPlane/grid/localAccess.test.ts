@@ -17,6 +17,22 @@ const env = {
 const admin = { user: { role: "ADMIN", email: "control@example.test" } };
 const operation = () => new Headers({ origin: gridOrigin, [peerHeader]: socketProof(secret, "operation") });
 
+test("B4 rejects absent or malformed peer secrets before consulting headers and rejects malformed account email", async () => {
+  const noSession = async () => assert.fail("Unexpected session read");
+  const zeroSecret = "0".repeat(64);
+  const headers = operation();
+  headers.set(peerHeader, socketProof(zeroSecret, "operation"));
+  for (const key of [undefined, "", "z" + zeroSecret, zeroSecret + "\n"]) {
+    assert.equal(await gridAccess({ ...env, JAI_GRID_PEER_SECRET: key }, headers, "operation", noSession), 404);
+    assert.equal(await gridAccess({ ...env, JAI_GRID_PEER_SECRET: key }, {
+      get: () => assert.fail("Unexpected header read"),
+    }, "operation", noSession), 404);
+  }
+  for (const email of ["control@example.test trailing", "control@example.test\n"]) {
+    assert.equal(await gridAccess({ ...env, JAI_GRID_CONTROL_THREAD_EMAIL: email }, operation(), "operation", noSession), 404);
+  }
+});
+
 test("B4 denies hosted, ordinary dev, test, and unsigned requests before reading a session", async () => {
   const shouldNotRead = async () => { assert.fail("Unexpected session read"); };
   for (const changes of [

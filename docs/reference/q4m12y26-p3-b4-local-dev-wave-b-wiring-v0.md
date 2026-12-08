@@ -21,7 +21,7 @@ Set these variables in the local terminal. Use the email of the existing CONTROL
 | `NEXTAUTH_URL` | `http://127.0.0.1:3214` |
 | `NEXTAUTH_SECRET` | Existing local NextAuth secret |
 | `DATABASE_URL` or `DIRECT_URL` | Existing local Portal database connection |
-| `JAI_GRID_IDE` | Absolute path to an installed, executable `jai-ide` outside both checkouts, accepting `-- <worktree>` |
+| `JAI_GRID_IDE` | Absolute path to an installed `jai-ide` outside both checkouts, with owner execute permission and support for `-- <worktree>` |
 | `JAI_GRID_SPOOL_ROOT` and `JAI_GRID_MAILBOX` | Optional pair for an existing B1 mailbox |
 
 Register 1–32 tracked text files, each up to 64 KiB, and start the local Grid from the same terminal.

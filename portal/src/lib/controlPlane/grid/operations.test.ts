@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import fs, { readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { linkSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { gridOrigin, peerHeader, socketProof } from "./localAccess";
 import { handleGridOperation } from "./operations";
 import { gitFixture, protectedFiles } from "./testFixture";
@@ -19,6 +19,21 @@ const env = {
   NEXTAUTH_URL: "http://127.0.0.1:3214",
 };
 const admin = async () => ({ user: { role: "ADMIN", email: "control@example.test" } });
+
+function saveFixture(context: TestContext) {
+  const { area, source, target } = gitFixture(context);
+  const path = "notes.txt";
+  const bytes = JSON.stringify(prepareRegistration(source, target, [path]));
+  const manifest = join(area, "registration.json");
+  writeFileSync(manifest, bytes);
+  const active = { ...env, JAI_GRID_REGISTRATION: manifest, JAI_GRID_REGISTRATION_SHA256: sha256(bytes) };
+  const file = join(target, path);
+  const original = readFileSync(file, "utf8");
+  const version = sha256(original);
+  const run = (input: Request) => handleGridOperation(input, active, admin);
+  const save = (draft: string, token: string) => run(request({ operation: "save", path, draft, version: token }));
+  return { area, target, file, original, version, run, save };
+}
 
 function request(body: unknown, options: { raw?: boolean; origin?: string; header?: string; proof?: string; method?: string } = {}) {
   return new Request(gridOrigin + "/operator/grid/worktree", {
@@ -177,6 +192,121 @@ test("B4 saves enforce governance, UTF-8 limits and linked gitfile identity at t
   assert.equal(wrongGitfile.status, 409);
   assert.deepEqual(await wrongGitfile.json(), { error: "Registered worktree changed." });
   assert.equal(readFileSync(file, "utf8"), exact);
+});
+
+test("B4 save validates wire text and versions and keeps the inode for identical text", async context => {
+  const { file, original, version, run, save } = saveFixture(context);
+  const inode = statSync(file).ino;
+  const valid = request({ operation: "save", path: "notes.txt", draft: "aXb\n", version });
+  const raw = new Uint8Array(await valid.arrayBuffer());
+  const mark = raw.indexOf(0x58);
+  assert.notEqual(mark, -1);
+  raw[mark] = 0xff;
+  const invalid = await run(new Request(valid.url, { method: "POST", headers: valid.headers, body: raw }));
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { error: "Invalid JSON operation." });
+  assert.equal(readFileSync(file, "utf8"), original);
+
+  for (const token of ["x" + version, version + "\n"]) {
+    const wrong = await save("changed\n", token);
+    assert.equal(wrong.status, 400);
+    assert.deepEqual(await wrong.json(), { error: "Unknown or malformed worktree operation." });
+  }
+  const nul = await save("a\0b\n", version);
+  assert.equal(nul.status, 422);
+  assert.deepEqual(await nul.json(), { error: "The editor accepts UTF-8 text files." });
+  assert.equal(readFileSync(file, "utf8"), original);
+  assert.equal(statSync(file).ino, inode);
+
+  const unchanged = await save(original, version);
+  assert.equal(unchanged.status, 200);
+  assert.deepEqual(await unchanged.json(), { text: original, version, diff: "" });
+  assert.equal(statSync(file).ino, inode);
+});
+
+for (const [fault, status, message] of [
+  ["hard link", 400, "A regular file with one link is required."],
+  ["replacement", 409, "Temporary file changed before saving."],
+] as const) {
+  test(`B4 rejects a temporary save file with a ${fault} before renaming`, async context => {
+    const { area, target, file, original, version, save } = saveFixture(context);
+    const inode = statSync(file).ino;
+    const other = join(area, "other.txt");
+    const fsync = fs.fsyncSync;
+    let calls = 0;
+    context.mock.method(fs, "fsyncSync", (fd: number) => {
+      fsync(fd);
+      if (++calls !== 1) return;
+      const temp = readlinkSync(`/proc/self/fd/${fd}`);
+      if (fault === "hard link") {
+        linkSync(temp, other);
+        assert.equal(statSync(temp).nlink, 2);
+      } else {
+        writeFileSync(other, "substitute\n");
+        renameSync(other, temp);
+      }
+    });
+    syncBuiltinESMExports();
+    let result;
+    try {
+      result = await save("updated\n", version);
+    } finally {
+      context.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.equal(calls, 1);
+    assert.equal(result.status, status);
+    assert.deepEqual(await result.json(), { error: message });
+    assert.equal(readFileSync(file, "utf8"), original);
+    assert.equal(statSync(file).ino, inode);
+    assert.equal(readdirSync(target).some(name => name.startsWith(".jai-grid-")), false);
+  });
+}
+
+test("B4 flushes the replacement file before rename and the parent directory after rename", async context => {
+  const { target, file, original, version, save } = saveFixture(context);
+  const fsync = fs.fsyncSync;
+  const flushes: { path: string; content: string }[] = [];
+  context.mock.method(fs, "fsyncSync", (fd: number) => {
+    flushes.push({ path: readlinkSync(`/proc/self/fd/${fd}`), content: readFileSync(file, "utf8") });
+    fsync(fd);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await save("updated\n", version)).status, 200);
+  } finally {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(flushes.length, 2);
+  assert.match(flushes[0].path, /\/\.jai-grid-.*\.tmp$/u);
+  assert.equal(flushes[0].content, original);
+  assert.deepEqual(flushes[1], { path: target, content: "updated\n" });
+});
+
+test("B4 surfaces a permission error from temporary-file cleanup as HTTP 500", async context => {
+  const { file, version, save } = saveFixture(context);
+  const unlink = fs.unlinkSync;
+  let rejected = 0;
+  context.mock.method(fs, "unlinkSync", ((path: string) => {
+    if (/\/\.jai-grid-.*\.tmp$/u.test(path)) {
+      rejected++;
+      throw Object.assign(new Error("Fixture cleanup denied"), { code: "EACCES" });
+    }
+    unlink(path);
+  }) as typeof fs.unlinkSync);
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await save("updated\n", version);
+  } finally {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(rejected, 1);
+  assert.equal(result.status, 500);
+  assert.deepEqual(await result.json(), { error: "The registered worktree or file is unavailable." });
+  assert.equal(readFileSync(file, "utf8"), "updated\n");
 });
 
 for (const race of ["branch switch", "target edit", "same-size edit with restored mtime", "moved parent"] as const) {
