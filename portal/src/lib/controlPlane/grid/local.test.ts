@@ -166,9 +166,15 @@ const deadline = setTimeout(() => {
 
 test("B4 CLI cleans up the registration before signal exit and on normal process exit", async context => {
   const { source, target } = gitFixture(context);
+  const args = ["serve", "notes.txt"];
+  const startup = gridStartup({ ...env, JAI_GRID_WORKTREE: target }, args);
+  assert.equal(startup.mode, "serve");
+  const registration = registerGridWorktree(source, startup);
+  assert.deepEqual(registration.files, [{ path: "notes.txt", base: "one\ntwo\nthree\n" }]);
+  const digest = sha256(JSON.stringify(registration));
   for (const [event, code] of [["SIGINT", 130], ["SIGTERM", 143], ["exit", undefined]] as const) {
     const active: NodeJS.ProcessEnv = { ...env, JAI_GRID_WORKTREE: target };
-    const { proc, handlers, exits } = cliProcess(["serve", "notes.txt"], active, false, false);
+    const { proc, handlers, exits } = cliProcess(args, active, false, false);
     const exit = proc.exit;
     proc.exit = status => {
       assert.ok(active.JAI_GRID_REGISTRATION);
@@ -197,12 +203,50 @@ test("B4 CLI cleans up the registration before signal exit and on normal process
     const directory = dirname(active.JAI_GRID_REGISTRATION);
     context.after(() => removeRegistrationArea(directory));
     assert.equal(existsSync(directory), true);
+    const manifest = readFileSync(active.JAI_GRID_REGISTRATION, "utf8");
+    assert.deepEqual(JSON.parse(manifest), registration);
+    assert.equal(sha256(manifest), digest);
+    assert.equal(active.JAI_GRID_REGISTRATION_SHA256, digest);
     assert.deepEqual([...handlers.keys()].sort(), ["SIGINT", "SIGTERM", "exit"]);
     const handler = handlers.get(event);
     assert.ok(handler);
     handler();
     assert.equal(existsSync(directory), false);
     assert.deepEqual(exits, code === undefined ? [] : [code]);
+  }
+});
+
+test("B4 CLI logs a non-Error server rejection and cleans up on failure exit", async context => {
+  const { source, target } = gitFixture(context);
+  const active: NodeJS.ProcessEnv = { ...env, JAI_GRID_WORKTREE: target };
+  const { proc, handlers, exits } = cliProcess(["serve", "notes.txt"], active, false, false);
+  const exit = proc.exit;
+  proc.exit = status => {
+    exit(status);
+    const cleanup = handlers.get("exit");
+    assert.ok(cleanup);
+    cleanup();
+  };
+
+  const logger = context.mock.method(console, "error", () => {});
+  try {
+    await runGridMain(proc, {
+      source,
+      async createNext() {
+        assert.ok(active.JAI_GRID_REGISTRATION);
+        const directory = dirname(active.JAI_GRID_REGISTRATION);
+        context.after(() => removeRegistrationArea(directory));
+        assert.equal(existsSync(directory), true);
+        throw "grid-non-error-rejection";
+      },
+      createServer: () => assert.fail("Server created after Next rejected"),
+    });
+    assert.deepEqual(logger.mock.calls.map(call => call.arguments), [["grid-non-error-rejection"]]);
+    assert.deepEqual(exits, [1]);
+    assert.ok(active.JAI_GRID_REGISTRATION);
+    assert.equal(existsSync(dirname(active.JAI_GRID_REGISTRATION)), false);
+  } finally {
+    logger.mock.restore();
   }
 });
 
