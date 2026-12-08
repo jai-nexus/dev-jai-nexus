@@ -112,7 +112,8 @@ export function worktreeFile(
     }
     if (version !== edit.version) throw new GridFault(409, "File changed. Reload it before saving.");
     const updated = Buffer.from(edit.draft, "utf8");
-    if (readText(updated) !== edit.draft) throw new GridFault(422, "Draft contains invalid text.");
+    if (updated.toString("utf8") !== edit.draft) throw new GridFault(400, "Draft contains invalid text.");
+    readText(updated);
     if (!updated.equals(current.bytes)) {
       replaceAt(fd, directory, name, current.stats, updated, () => assertWorktree(config.worktree));
     }

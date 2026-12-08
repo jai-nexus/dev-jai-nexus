@@ -30,14 +30,14 @@ Register 1–32 tracked text files, each up to 64 KiB, and start the local Grid 
 pnpm --dir portal exec tsx src/lib/controlPlane/grid/local.ts serve README.md portal/src/app/operator/grid/page.tsx
 ```
 
-Open `http://127.0.0.1:3214/operator/grid` directly and sign in with the configured account. The entry point binds IPv4 loopback and validates the actual socket peer and fixed host. It stamps Grid requests with a process-local proof. The page and operation handler validate that proof, the development environment and the authenticated account independently. Operations also require the fixed loopback origin. In production, Vercel, and ordinary Portal dev, the B4 panel is unavailable.
+Open `http://127.0.0.1:3214/operator/grid` directly and sign in with the configured account. The entry point binds IPv4 loopback and validates the actual socket peer and fixed host. It stamps Grid requests with a process-local proof. The page and operation handler each require that proof, the local development opt-in, a nonblank NextAuth secret, the fixed NextAuth URL, and the configured authenticated account. Operations also require the fixed loopback origin. In production, Vercel, and ordinary Portal dev, the B4 panel is unavailable.
 
 Select **Load file** to see the draft and its saved diff. **Save draft** applies the edit to the registered file if its content still matches the loaded version. Reload after a concurrent change. Restart local Grid to register different files or capture a new branch HEAD or mailbox view. **Prepare JAI-IDE launch** validates the worktree and presents a fixed terminal command. Run that command from the source checkout with the same environment to launch JAI-IDE. The terminal launcher verifies the worktree again.
 
 ## Boundaries
 
 - The terminal entry point resolves the linked Git worktree, its common directory and exact B4 build ref. It reads Git blobs with fixed local commands and a scrubbed environment. The HTTP handler uses the pinned text snapshot and contained filesystem operations.
-- File operations resolve every directory component, check the linked worktree's identity and symbolic HEAD, and accept bounded, single-link regular files. The editor treats ledger, identity, quarantine, roles and workflow paths as read-only. Staging, commits, pushes and PR operations remain separate Git actions.
+- File operations resolve every directory component, check the linked worktree's identity and symbolic HEAD, and accept bounded, single-link regular files. The editor treats all files under `.nexus/`, `config/`, `roles/` and `.github/` as read-only, regardless of case. Staging, commits, pushes and PR operations remain separate Git actions.
 - The optional mailbox panel displays a bounded B1 startup snapshot. The B2 runner retains its separate preflight and two-seat terminal workflow. B3 signing and approval stay in the interactive terminal. CONTROL_THREAD retains approval authority and the human merge.
 - B4 grants zero gates and has zero live provider calls and $0.00 Layer-2 spend. The council output gate stays `DORMANT_PRESERVED`. Q4M12Y26-P4 retains the three-arm `AI | JAI::AGENT::ATLAS | JAI::DEV::BUILDER` benchmark and the five-slot live runtime. Chamber A is excluded from B4 evidence.
 

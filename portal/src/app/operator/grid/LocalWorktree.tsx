@@ -4,6 +4,8 @@ import { useState } from "react";
 import type { Registration } from "@/lib/controlPlane/grid/worktree";
 
 type Snapshot = { text: string; version: string; diff: string };
+type Operation = "read" | "save" | "launch";
+const operationFailed = "Worktree operation failed.";
 
 export function LocalWorktree({
   branch, head, files, spool,
@@ -17,14 +19,14 @@ export function LocalWorktree({
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [draft, setDraft] = useState("");
   const [command, setCommand] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<{ message: string; error?: true }>();
   const [pending, setPending] = useState(false);
   const writable = files.find(file => file.path === path)?.writable;
   const dirty = snapshot !== undefined && snapshot.text !== draft;
 
-  async function operate(operation: "read" | "save" | "launch") {
+  async function operate(operation: Operation) {
     setPending(true);
-    setStatus("");
+    setStatus(undefined);
     try {
       const data = operation === "launch" ? { operation } : operation === "read" ?
         { operation, path } : { operation, path, draft, version: snapshot?.version };
@@ -34,21 +36,20 @@ export function LocalWorktree({
         body: JSON.stringify(data),
         cache: "no-store",
       });
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(result.error ?? "Worktree operation failed.");
-      }
+      const result = await response.json().catch(() => null) as Partial<Snapshot & { command: string; error: string }> | null;
+      if (!response.ok || !result || typeof result.error === "string") throw new Error(result?.error || operationFailed);
       if (operation === "launch") {
-        const result = await response.json() as { command: string };
+        if (typeof result.command !== "string") throw new Error(operationFailed);
         setCommand(result.command);
       } else {
-        const file = await response.json() as Snapshot;
-        setSnapshot(file);
-        setDraft(file.text);
-        setStatus(operation === "save" ? "Saved to the worktree." : "File loaded.");
+        const { text, version, diff } = result;
+        if (typeof text !== "string" || typeof version !== "string" || typeof diff !== "string") throw new Error(operationFailed);
+        setSnapshot({ text, version, diff });
+        setDraft(text);
+        setStatus({ message: operation === "save" ? "Saved to the worktree." : "File loaded." });
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Worktree operation failed.");
+      setStatus({ message: error instanceof Error ? error.message : operationFailed, error: true });
     } finally {
       setPending(false);
     }
@@ -70,7 +71,7 @@ export function LocalWorktree({
               setPath(event.target.value);
               setSnapshot(undefined);
               setDraft("");
-              setStatus("");
+              setStatus(undefined);
             }}>
             {files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
           </select>
@@ -115,7 +116,8 @@ export function LocalWorktree({
           </label>
         )}
       </div>
-      <p role="status" className="text-sm text-slate-300">{pending ? "Working…" : status}</p>
+      {status?.error ? <p role="alert" className="text-sm text-amber-300">{status.message}</p> :
+        <p role="status" className="text-sm text-slate-300">{pending ? "Working…" : status?.message}</p>}
       {spool && (
         <details>
           <summary className="cursor-pointer text-sm">B1 mailbox at Grid startup · {spool.count} events</summary>

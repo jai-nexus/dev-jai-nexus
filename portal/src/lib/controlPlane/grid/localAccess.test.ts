@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { attestLocalRequest, gridAccess, gridAuthority, gridEndpoint, gridOrigin, gridPage, peerHeader, socketProof } from "./localAccess";
 
@@ -9,6 +11,8 @@ const env = {
   JAI_LOCAL_DEV_ONLY: "1",
   JAI_GRID_PEER_SECRET: secret,
   JAI_GRID_CONTROL_THREAD_EMAIL: "control@example.test",
+  NEXTAUTH_SECRET: "nextauth-fixture",
+  NEXTAUTH_URL: "http://127.0.0.1:3214",
 };
 const admin = { user: { role: "ADMIN", email: "control@example.test" } };
 const operation = () => new Headers({ origin: gridOrigin, [peerHeader]: socketProof(secret, "operation") });
@@ -20,6 +24,9 @@ test("B4 denies hosted, ordinary dev, test, and unsigned requests before reading
     { JAI_LOCAL_DEV_ONLY: undefined }, { JAI_LOCAL_DEV_ONLY: "true" },
     { JAI_GRID_PEER_SECRET: undefined }, { JAI_GRID_PEER_SECRET: "short" },
     { JAI_GRID_CONTROL_THREAD_EMAIL: undefined }, { JAI_GRID_CONTROL_THREAD_EMAIL: "wrong address" },
+    { NEXTAUTH_SECRET: undefined }, { NEXTAUTH_SECRET: "" }, { NEXTAUTH_SECRET: " \t\n" },
+    { NEXTAUTH_SECRET: 1 as unknown as string },
+    { NEXTAUTH_URL: undefined }, { NEXTAUTH_URL: "http://localhost:3214" }, { NEXTAUTH_URL: gridOrigin + "/" },
   ]) {
     assert.equal(await gridAccess({ ...env, ...changes }, operation(), "operation", shouldNotRead), 404);
   }
@@ -28,7 +35,7 @@ test("B4 denies hosted, ordinary dev, test, and unsigned requests before reading
   withShortKey.set(peerHeader, socketProof("short", "operation"));
   assert.equal(await gridAccess({ ...env, JAI_GRID_PEER_SECRET: "short" }, withShortKey, "operation", shouldNotRead), 404);
 
-  for (const invalid of [null, "f".repeat(64), "z".repeat(64), socketProof(secret, "page")]) {
+  for (const invalid of [null, "", "f".repeat(63), "f".repeat(65), "é".repeat(32), "F".repeat(64), "f".repeat(64), "z".repeat(64), socketProof(secret, "page")]) {
     const headers = operation();
     if (invalid === null) headers.delete(peerHeader);
     else headers.set(peerHeader, invalid);
@@ -54,6 +61,28 @@ test("B4 authenticates the configured CONTROL_THREAD account and role on both en
   assert.equal(await gridAccess(env, headers, "page", async () => null), 401);
   headers.set("origin", "http://different.example");
   assert.equal(await gridAccess(env, headers, "page", async () => admin), 403);
+  headers.set("origin", gridOrigin);
+  assert.equal(await gridAccess(env, headers, "page", async () => admin), 200);
+  assert.equal(await gridAccess({ ...env, JAI_GRID_CONTROL_THREAD_EMAIL: "CONTROL@example.test" }, operation(), "operation", async () => admin), 200);
+});
+
+test("B4 verifies proof syntax and byte length before the constant-time comparison", async context => {
+  const compare = crypto.timingSafeEqual;
+  const compared = context.mock.method(crypto, "timingSafeEqual", compare);
+  syncBuiltinESMExports();
+  try {
+    for (const invalid of ["f".repeat(63), "f".repeat(65), "z".repeat(64), "é".repeat(32)]) {
+      const headers = operation();
+      headers.set(peerHeader, invalid);
+      assert.equal(await gridAccess(env, headers, "operation", async () => admin), 404);
+      assert.equal(compared.mock.callCount(), 0);
+    }
+    assert.equal(await gridAccess(env, operation(), "operation", async () => admin), 200);
+    assert.equal(compared.mock.callCount(), 1);
+  } finally {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("B4 requires the fixed origin on operations regardless of Host", async () => {
@@ -79,6 +108,7 @@ function request(address = "127.0.0.1", host: string = gridAuthority, method = "
 test("only the bound loopback socket can attest a matching Grid entry", () => {
   for (const input of [
     request("10.0.0.1"), request("::1"), request("127.0.0.1", "different.example"),
+    { ...request(), socket: {} as IncomingMessage["socket"] },
     { ...request(), headers: { host: gridAuthority, forwarded: "for=127.0.0.1" } },
     { ...request(), headers: { host: gridAuthority, "x-forwarded-for": "127.0.0.1" } },
     { ...request(), headers: {} },
@@ -97,6 +127,7 @@ test("only the bound loopback socket can attest a matching Grid entry", () => {
     request("127.0.0.1", gridAuthority, "GET", gridEndpoint),
     request("127.0.0.1", gridAuthority, "POST", gridPage),
     request("127.0.0.1", gridAuthority, "GET", "/elsewhere"),
+    { ...request(), url: undefined },
   ]) {
     assert.equal(attestLocalRequest(input, secret), true);
     assert.equal(input.headers[peerHeader], undefined);

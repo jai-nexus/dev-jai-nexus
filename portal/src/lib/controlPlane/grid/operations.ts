@@ -32,21 +32,27 @@ async function input(request: Request): Promise<Record<string, unknown>> {
     reader.releaseLock();
   }
 
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)));
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected JSON object");
-    return value as Record<string, unknown>;
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)));
   } catch {
     throw new GridFault(400, "Invalid JSON operation.");
   }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new GridFault(400, "Expected a JSON operation object.");
+  }
+  if (Object.values(value).some(field => typeof field === "string" && !field.isWellFormed())) {
+    throw new GridFault(400, "Invalid JSON operation.");
+  }
+  return value as Record<string, unknown>;
 }
 
 export async function handleGridOperation(request: Request, env: Readonly<Record<string, string | undefined>>, session: SessionReader) {
-  const access = await gridAccess(env, request.headers, "operation", session);
-  if (access !== 200) return json({ error: "Grid worktree access denied." }, access);
-  if (request.method !== "POST") return json({ error: "Use POST for Grid operations." }, 405);
-
   try {
+    const access = await gridAccess(env, request.headers, "operation", session);
+    if (access !== 200) return json({ error: "Grid worktree access denied." }, access);
+    if (request.method !== "POST") return json({ error: "Use POST for Grid operations." }, 405);
+
     const data = await input(request);
     const fields = Object.keys(data).length;
     if (data.operation === "launch" && fields === 1) {
@@ -64,6 +70,6 @@ export async function handleGridOperation(request: Request, env: Readonly<Record
     throw new GridFault(400, "Unknown or malformed worktree operation.");
   } catch (error) {
     if (error instanceof GridFault) return json({ error: error.message }, error.status);
-    return json({ error: "The registered worktree or file is unavailable." }, 409);
+    return json({ error: "The registered worktree or file is unavailable." }, 500);
   }
 }

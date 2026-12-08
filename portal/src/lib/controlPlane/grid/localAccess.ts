@@ -17,9 +17,14 @@ export function localDevelopment(env: Environment) {
   return env.NODE_ENV === "development" && env.VERCEL !== "1" && env.JAI_LOCAL_DEV_ONLY === "1";
 }
 
+export function localAuthConfigured(env: Environment) {
+  const secret = env.NEXTAUTH_SECRET;
+  return typeof secret === "string" && Boolean(secret.trim()) && env.NEXTAUTH_URL === gridOrigin;
+}
+
 export function controlThreadEmail(env: Environment) {
-  const email = env.JAI_GRID_CONTROL_THREAD_EMAIL;
-  return email && /^[^\s@]+@[^\s@]+$/u.test(email) ? email.toLowerCase() : undefined;
+  const email = env.JAI_GRID_CONTROL_THREAD_EMAIL ?? "";
+  return /^[^\s@]+@[^\s@]+$/u.test(email) ? email.toLowerCase() : undefined;
 }
 
 export function acceptsLocalSocket(address: string | undefined, host: string | undefined, hasProxyHeaders: boolean) {
@@ -47,12 +52,16 @@ export async function gridAccess(
   endpoint: Endpoint,
   session: () => Promise<Session>,
 ): Promise<200 | 401 | 403 | 404> {
-  const secret = env.JAI_GRID_PEER_SECRET;
+  const secret = env.JAI_GRID_PEER_SECRET ?? "";
   const email = controlThreadEmail(env);
-  const proof = headers.get(peerHeader);
-  if (!localDevelopment(env) || !secret || !/^[a-f0-9]{64}$/u.test(secret) || !email ||
-      !proof || !/^[a-f0-9]{64}$/u.test(proof) ||
-      !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(socketProof(secret, endpoint), "hex"))) {
+  const proof = headers.get(peerHeader) ?? "";
+  if (!localDevelopment(env) || !localAuthConfigured(env) || !/^[a-f0-9]{64}$/u.test(secret) || !email ||
+      !/^[a-f0-9]+$/u.test(proof)) {
+    return 404;
+  }
+  const expected = socketProof(secret, endpoint);
+  if (Buffer.byteLength(proof, "utf8") !== Buffer.byteLength(expected, "utf8") ||
+      !timingSafeEqual(Buffer.from(proof, "utf8"), Buffer.from(expected, "utf8"))) {
     return 404;
   }
 

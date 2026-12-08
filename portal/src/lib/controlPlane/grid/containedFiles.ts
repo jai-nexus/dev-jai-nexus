@@ -23,12 +23,13 @@ export function fileParts(path: string) {
   return parts;
 }
 
+export function writablePath(path: string) {
+  const [first] = fileParts(path);
+  return ![".nexus", "config", "roles", ".github"].includes(first.toLowerCase());
+}
+
 export function assertWritablePath(path: string) {
-  const parts = fileParts(path).map(part => part.toLowerCase());
-  const [first, second] = parts;
-  if ((first === ".nexus" && second === "ledger") ||
-      (first === "config" && (second === "identity" || second === "quarantine")) ||
-      first === "roles" || first === ".github") {
+  if (!writablePath(path)) {
     throw new GridFault(400, "This path is protected from Grid writes.");
   }
 }
@@ -58,7 +59,7 @@ export function withDirectory<T>(path: string, run: (fd: number, stats: Stats) =
     for (const part of segments) {
       const candidate = join(fdPath(fd), part);
       const before = lstatSync(candidate);
-      if (!before.isDirectory() || before.isSymbolicLink()) throw new GridFault(400, "Unsafe worktree directory.");
+      if (!before.isDirectory()) throw new GridFault(400, "Unsafe worktree directory.");
       const next = openSync(candidate, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       closeSync(fd);
       fd = next;
@@ -74,7 +75,7 @@ export function withDirectory<T>(path: string, run: (fd: number, stats: Stats) =
 }
 
 function regular(stats: Stats, limit: number) {
-  if (!stats.isFile() || stats.isSymbolicLink() || stats.nlink !== 1) {
+  if (!stats.isFile() || stats.nlink !== 1) {
     throw new GridFault(400, "A regular file with one link is required.");
   }
   if (stats.size > limit) throw new GridFault(413, "File exceeds the size limit.");
