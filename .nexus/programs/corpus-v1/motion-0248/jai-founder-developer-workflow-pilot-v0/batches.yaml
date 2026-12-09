@@ -10,3 +10,5 @@ batches:
     lanes: [A1, A2]
   - batch_id: B
     lanes: [B1, B2, B3, B4]
+  - batch_id: C
+    lanes: [C1, C2, C3]
