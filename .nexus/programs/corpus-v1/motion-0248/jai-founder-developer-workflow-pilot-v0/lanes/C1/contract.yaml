@@ -1,0 +1,26 @@
+# Q4M12Y26-P3:C1 | Verdict-Bound Two-Seat Dispatch Planner (R3 Resolved)
+# Execution requires a separate CONTROL_THREAD route.
+document_kind: lane_contract
+package_format: 2
+corpus_id: corpus-v1
+motion_id: motion-0248
+program_code: Q4M12Y26-P3
+program_id: jai-founder-developer-workflow-pilot-v0
+program_slug: jai-founder-developer-workflow-pilot-v0
+lane_coordinate: C1
+write_repo: jai-nexus/orchestrator-nexus
+depends_on: [A2, B2]
+evidence:
+  - path: docs/reference/q4m12y26-p3-program-scoping-decision-v0.md
+    source_commit: 0b251eee2e67b156cf2dcddf14e5dd86db573b0c
+    source_blob: 8ee24afe1e824cacfc716b6d8e736138135b6ead
+  - path: config/dispatch/q4m12y26-p3-c1-verdict-branch-table-v0.yaml
+    source_commit: 0b251eee2e67b156cf2dcddf14e5dd86db573b0c
+    source_blob: 49d59779d1d3edb1274b7033462ca851b5fa481f
+  - path: docs/reference/q4m11y26-p2-c4-program-closeout-dossier-v0.md
+    source_commit: 06e3b56c83140736e5f4caaa7caa1bbb8e516add
+    source_blob: 77272622039fdc3423fe3921b855093a2ded9e85
+writers:
+  builder: ChatGPT / Codex
+  verifier: Claude
+  control-thread: Jerry Ingram
