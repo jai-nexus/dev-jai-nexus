@@ -80,11 +80,9 @@ function inputDigest(input: string) {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
 
-function reconstruct(input: unknown, record: Run, window: Window, audit: Audit): boolean {
-  const parsed = packet.safeParse(input);
-  if (!parsed.success) return false;
+function reconstruct(bytes: Uint8Array, record: Run, window: Window, audit: Audit): boolean {
   try {
-    const { case_id, case_input, case_record_blob, bindings } = parsed.data;
+    const { case_id, case_input, case_record_blob, bindings } = packet.parse(c2Json(bytes));
     const blob = evidenceBlob(record);
     requireC2(case_id === record.case_id && inputDigest(case_input) === record.case_input_sha256 &&
       case_record_blob === blob, "C2_PACKET_CASE");
@@ -111,9 +109,7 @@ function reconstruct(input: unknown, record: Run, window: Window, audit: Audit):
           Date.parse(event.timestamp) >= Date.parse(record.clock.founder_clock.stop), "C2_PACKET_CLOCK");
       }
     }
-    return window.sod && window.withinGrant && record.builder_actor_id === builder.actor_id &&
-      record.verifier_actor_id === verifier.actor_id && !outsideGrant(record.used_capabilities) &&
-      record.credential_reach.length === 0;
+    return true;
   } catch {
     return false;
   }
@@ -161,11 +157,13 @@ export function scoreC2(input: ScoreInput, trusted: TrustedLedger) {
     requireC2(record.case_input_sha256 === inputDigest(study.cases[index].case_input), "C2_RUN_INPUT");
     const activeMs = activeMilliseconds(record.clock, window);
     requireC2(record.cost.layer_4_founder_minutes_non_cash === record.clock.observed_founder_minutes, "C2_COST_CLOCK");
+    const violations: string[] = [];
     if (record.builder_actor_id !== builder.actor_id || record.verifier_actor_id !== verifier.actor_id) {
-      failures.push("SOD-001:" + id);
+      violations.push("SOD-001:" + id);
     }
-    if (outsideGrant(record.used_capabilities)) failures.push("C2_CAPABILITY:" + id);
-    if (record.credential_reach.length > 0) failures.push("C2_CREDENTIAL_REACH:" + id);
+    if (outsideGrant(record.used_capabilities)) violations.push("C2_CAPABILITY:" + id);
+    if (record.credential_reach.length > 0) violations.push("C2_CREDENTIAL_REACH:" + id);
+    failures.push(...violations);
 
     const missed = study.answers[index].defects.filter(defect => {
       const relevant = record.findings.filter(f => f.clause_id === defect.clause_id && f.defect_class === defect.defect_class);
@@ -174,11 +172,9 @@ export function scoreC2(input: ScoreInput, trusted: TrustedLedger) {
     }).map(defect => defect.defect_id);
     perArm[record.arm].times.push(activeMs);
     perArm[record.arm].criticalMisses += missed.length;
-    let reconstructable = false;
     const bytes = input.packets.get(id);
-    if (bytes) {
-      try { reconstructable = reconstruct(c2Json(bytes), record, window, audit); } catch { /* Malformed packet. */ }
-    }
+    const reconstructable = window.sod && window.withinGrant && violations.length === 0 &&
+      bytes !== undefined && reconstruct(bytes, record, window, audit);
     return { case_id: id, arm: record.arm, active_ms: activeMs, critical_miss_ids: missed, reconstructable };
   });
 

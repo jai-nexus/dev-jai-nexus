@@ -9,7 +9,7 @@ export const configBytes = readFileSync(new URL("config/benchmarks/q4m12y26-p3-c
 export const markdown = readFileSync(new URL("docs/reference/q4m12y26-p3-c2-preregistration-v0.md", root), "utf8");
 export const bytes = (value: unknown) => Buffer.from(canonicalJson(value));
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-export const textOf = (index: number) => "Synthetic lane input " + index + "\n";
+export const textOf = (index: number) => "Synthetic lane input µ" + index + "\n";
 export const fixtureCorpus = () => caseIds.map((case_id, index) => ({ case_id, case_input: textOf(index) }));
 export const fixtureAssignment = () => caseIds.map((case_id, index) => ({ case_id, arm: index < 4 ? "M" : "S" }));
 export function fixtureAnswers(seeded = [0, 1, 4, 5]) {

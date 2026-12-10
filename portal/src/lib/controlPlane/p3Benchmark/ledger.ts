@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -66,7 +66,8 @@ export type TrustedLedger = {
 };
 
 function registeredSigner(allowedSigners: string, fingerprint: string) {
-  const matches = allowedSigners.split(/\r?\n/u).filter(line => {
+  const matches = allowedSigners.split(/\r?\n/u).map(line => line.trim()).filter(line => {
+    if (!line || line.startsWith("#")) return false;
     const match = /^"Jerry Ingram"[ \t]+(?:namespaces="jai-receipt-v1"[ \t]+)?((?:ssh-ed25519|sk-ssh-ed25519@openssh\.com))[ \t]+([A-Za-z0-9+/]+={0,2})(?:[ \t]+[^\r\n]*)?$/u.exec(line);
     if (!match) return false;
     const key = Buffer.from(match[2], "base64");
@@ -76,7 +77,22 @@ function registeredSigner(allowedSigners: string, fingerprint: string) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-function validSshAttestation(doc: Receipt, allowedSigners: string) {
+function sshKeygen(args: string[], stdin: number | "ignore" = "ignore") {
+  const result = spawnSync("ssh-keygen", args, {
+    stdio: [stdin, "pipe", "pipe"], encoding: "utf8", timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024,
+  });
+  requireC2(!result.error && result.signal === null && Number.isInteger(result.status), "C2_SSH_KEYGEN_UNAVAILABLE");
+  return result;
+}
+
+function requireSshKeygen() {
+  const help = sshKeygen(["-?"]);
+  const unknown = sshKeygen(["-Y", "jai-capability-probe"]);
+  requireC2(/-Y sign\b/u.test(help.stdout + help.stderr) && /-Y verify\b/u.test(help.stdout + help.stderr) &&
+    /Unsupported operation for -Y/u.test(unknown.stdout + unknown.stderr), "C2_SSH_KEYGEN_UNAVAILABLE");
+}
+
+function verifySshAttestation(doc: Receipt, allowedSigners: string) {
   const { human_attestation, ...payload } = doc;
   const result = attestation.safeParse(human_attestation);
   if (!result.success || result.data.attested_payload_hash !== receiptHash(payload)) return false;
@@ -88,8 +104,17 @@ function validSshAttestation(doc: Receipt, allowedSigners: string) {
     const trusted = join(dir, "allowed_signers"), signed = join(dir, "receipt.sig");
     writeFileSync(trusted, signer + "\n", { flag: "wx", mode: 0o600 });
     writeFileSync(signed, signature, { flag: "wx", mode: 0o600 });
-    return spawnSync("ssh-keygen", ["-Y", "verify", "-f", trusted, "-I", controlPrincipal,
-      "-n", "jai-receipt-v1", "-s", signed], { input: attested_payload_hash, timeout: 10_000 }).status === 0;
+    // OpenSSH can reject malformed armor before reading stdin. A regular
+    // file lets it return its verification status without a pipe write error.
+    const digestFile = join(dir, "digest");
+    writeFileSync(digestFile, attested_payload_hash, { flag: "wx", mode: 0o600 });
+    const stdin = openSync(digestFile, "r");
+    try {
+      return sshKeygen(["-Y", "verify", "-f", trusted, "-I", controlPrincipal,
+        "-n", "jai-receipt-v1", "-s", signed], stdin).status === 0;
+    } finally {
+      closeSync(stdin);
+    }
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
@@ -108,6 +133,7 @@ export function auditLedger(trusted: TrustedLedger) {
   const records = new Map<string, { event: Receipt; hash: string }>();
   const failures: string[] = [], historicalW1: string[] = [];
   const invalid = new Set<string>();
+  let probedSshKeygen = false;
   for (const { bytes, receipt_hash } of trusted.receipts) {
     const event = receipt.parse(c2Json(bytes));
     requireC2(receiptHash(event) === receipt_hash, "C2_LEDGER_PIN");
@@ -123,13 +149,18 @@ export function auditLedger(trusted: TrustedLedger) {
         !thresholds.T2.governed_classes.includes(event.receipt_class.slice(9, 12))) continue;
 
     const timestamp = Date.parse(event.timestamp);
-    if (timestamp > Date.parse(b3.timestamp) && !validSshAttestation(event, trusted.allowedSigners)) {
+    const hasAttestation = event.human_attestation !== undefined;
+    if (hasAttestation && !probedSshKeygen) {
+      requireSshKeygen();
+      probedSshKeygen = true;
+    }
+    const invalidAttestation = hasAttestation ? !verifySshAttestation(event, trusted.allowedSigners) :
+      timestamp > Date.parse(b3.timestamp);
+    if (invalidAttestation) {
       failures.push("C2_ATTESTATION:" + event.event_id);
       invalid.add(event.event_id);
     }
-    if (timestamp < Date.parse(w1Ends) && event.human_attestation === undefined) {
-      historicalW1.push(event.event_id);
-    }
+    if (!hasAttestation && timestamp < Date.parse(w1Ends)) historicalW1.push(event.event_id);
   }
   return {
     failures, historicalW1,
