@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { ZodError } from "zod";
 import { readWriterRegistryAt, receiptHash } from "../../../../scripts/validate-package-format-2.mjs";
 import { auditLedger, evidenceBlob, receiptClasses, validWriter } from "./ledger";
 import { b3, base, caseIds, identity, w1Ends } from "./protocol";
@@ -300,6 +301,29 @@ test("clock uses inclusive endpoints, positive duration and the Format 2.1 toler
     { source: "SPOOL_INSTRUMENTED" }]) assert.throws(() => clockSchema.parse(changed(edit)));
 });
 
+test("scoring refuses over- and understated founder minutes outside the tolerance in both arms", () => {
+  const f = scoreFixture();
+  const runs = makeRuns();
+  const input = f.buildInput(runs);
+  assert.equal(scoreC2(input, f.trusted).outcome, "SUPPORTED");
+  for (const index of [0, 4]) {
+    const run = runs[index];
+    for (const offset of [0.000001001, 0.000002, 5, -0.000002]) {
+      const minutes = run.clock.observed_founder_minutes + offset;
+      const results = bytes({
+        runs: runs.with(index, {
+          ...run,
+          clock: { ...run.clock, observed_founder_minutes: minutes },
+          cost: { ...run.cost, layer_4_founder_minutes_non_cash: minutes },
+        }),
+        aggregate_layer_2_metered_api_cash_usd: 0,
+      });
+      assert.throws(() => scoreC2({ ...input, results }, f.trusted), { message: "C2_CLOCK_MINUTES" },
+        run.arm + " with a " + offset + " minute discrepancy");
+    }
+  }
+});
+
 test("ledger evidence rejects each individual receipt binding mismatch", () => {
   const f = makeLedger();
   const row = f.makeEvent("002", "builder", openTime, {});
@@ -537,14 +561,6 @@ test("opening and closing scopes and their exact evidence bindings fail per fiel
     { builder: { ...scope.builder, model: "OTHER" } }, { verifier: { ...scope.verifier, model: "OTHER" } },
     { gate: { ...scope.gate, seat: "JAI::AGENT::ATLAS" } }, { gate: { ...scope.gate, principal_id: "Other" } },
   ];
-  const extraField = { extra: 0 };
-  for (const extra of [
-    { ...input.window, extra: 0 },
-    { ...input.window, open: { ...input.window.open, extra: 0 } },
-    f.window({ ...scope, ...extraField }),
-    f.window({ ...scope, builder: { ...scope.builder, ...extraField } }),
-    f.window({ ...scope, gate: { ...scope.gate, ...extraField } }),
-  ]) assert.throws(() => scoreC2({ ...input, window: extra }, f.trusted));
   for (const [index, change] of changes.entries()) {
     const drift = { ...scope, ...change };
     const mismatched = f.window(scope, drift);
@@ -572,6 +588,54 @@ test("opening and closing scopes and their exact evidence bindings fail per fiel
       const window = { ...input.window, [side]: { ...input.window[side], receipt: wrong } };
       assert.throws(() => scoreC2({ ...input, window }, f.trusted), /C2_WINDOW_RECEIPT/);
     }
+  }
+});
+
+test("window and clock schemas reject each unknown field against canonical 012 receipts", () => {
+  const f = scoreFixture();
+  const runs = makeRuns();
+  const input = f.buildInput(runs);
+  assert.equal(scoreC2(input, f.trusted).reconstructable_count, 8);
+  const extra = { unexpected_extra: true };
+  const rejectUnknown = (evaluate: () => unknown, path: readonly (string | number)[]) => {
+    assert.throws(evaluate, (error: unknown) => {
+      assert.ok(error instanceof ZodError);
+      assert.equal(error.issues.length, 1);
+      const [issue] = error.issues;
+      assert.ok(issue.code === "unrecognized_keys");
+      assert.deepEqual(issue.path, path);
+      assert.deepEqual(issue.keys, ["unexpected_extra"]);
+      return true;
+    }, "Unknown field at " + (path.join(".") || "window pair"));
+  };
+
+  // Keep the original receipt references and their canonical evidence for every variant.
+  rejectUnknown(() => scoreC2({ ...input, window: { ...input.window, ...extra } }, f.trusted), []);
+  for (const side of ["open", "close"] as const) {
+    const endpoint = input.window[side];
+    const { scope } = endpoint;
+    const evaluate = (changed: unknown) => scoreC2({
+      ...input, window: { ...input.window, [side]: changed },
+    }, f.trusted);
+    rejectUnknown(() => evaluate({ ...endpoint, ...extra }), [side]);
+    rejectUnknown(() => evaluate({ ...endpoint, receipt: { ...endpoint.receipt, ...extra } }), [side, "receipt"]);
+    rejectUnknown(() => evaluate({ ...endpoint, scope: { ...scope, ...extra } }), [side, "scope"]);
+    for (const seat of ["builder", "verifier", "gate"] as const) {
+      const changedScope = { ...scope, [seat]: { ...scope[seat], ...extra } };
+      rejectUnknown(() => evaluate({ ...endpoint, scope: changedScope }), [side, "scope", seat]);
+    }
+  }
+
+  const clock = runs[0].clock;
+  for (const [changed, path] of [
+    [{ ...clock, ...extra }, ["runs", 0, "clock"]],
+    [{ ...clock, founder_clock: { ...clock.founder_clock, ...extra } }, ["runs", 0, "clock", "founder_clock"]],
+  ] as const) {
+    const results = bytes({
+      runs: runs.with(0, { ...runs[0], clock: changed }),
+      aggregate_layer_2_metered_api_cash_usd: 0,
+    });
+    rejectUnknown(() => scoreC2({ ...input, results }, f.trusted), path);
   }
 });
 

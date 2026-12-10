@@ -32,6 +32,15 @@ test("repository seal, frozen Markdown, acceptance pins and line endings", () =>
   }
 });
 
+test("trailing whitespace before the frozen section end marker preserves the committed spec hash", () => {
+  const seal = verifyPreregistration(configBytes, markdown);
+  const marker = "\n<!-- END C2 FROZEN SPECIFICATION -->";
+  assert.ok(markdown.includes(marker));
+  const padded = markdown.replace(marker, "  \t\n\n  \n" + marker);
+  assert.equal(computeSpecHash(padded), seal.spec_hash);
+  assert.equal(verifyPreregistration(configBytes, padded).spec_hash, seal.spec_hash);
+});
+
 test("seal rejects changed scope, commit, receipt, clock, threshold, W1 anchor and completed cells", () => {
   const fixture = frozenFixture();
   for (const key of ["schema", "corpus_id", "motion_id", "program_code", "program_slug", "lane_coordinate",
@@ -73,6 +82,37 @@ test("canonical commitment uses the exact UTF-8 domain and rejects dupes, invali
   assert.throws(() => c2Json(Buffer.from("1e999")));
   assert.throws(() => c2Json(Buffer.from('"\\ud800"')));
   assert.deepEqual(c2Json(Buffer.from('[{"a":1},{"a":2}]')), [{ a: 1 }, { a: 2 }]);
+});
+
+test("commitment computation rejects 63- and 65-character lowercase hex salts", () => {
+  const fixture = frozenFixture();
+  for (const kind of ["corpus", "answer_key", "assignment"] as const) {
+    for (const salt of ["a".repeat(63), "a".repeat(65)]) {
+      assert.throws(() => computeCommitment(kind, fixture.reveal[kind].bytes, salt),
+        kind + " with a " + salt.length + "-character salt");
+    }
+  }
+});
+
+test("reveal verification rejects 63- and 65-character salts even when their digests match", () => {
+  const fixture = frozenFixture();
+  for (const [kind, domain] of [
+    ["corpus", "CORPUS"], ["answer_key", "ANSWER"], ["assignment", "ASSIGNMENT"],
+  ] as const) {
+    const { bytes: payload } = fixture.reveal[kind];
+    for (const salt of ["a".repeat(63), "a".repeat(65)]) {
+      const label = kind + " with a " + salt.length + "-character salt";
+      // Independently hash the malformed salt so a commitment mismatch cannot mask its acceptance.
+      const digest = createHash("sha256").update("JAI-P3-C2-" + domain + "-SEAL-v1\0")
+        .update(canonicalJson({ [kind]: c2Json(payload), salt_hex: salt })).digest("hex");
+      const seal = bytes({
+        ...fixture.config,
+        commitments: { ...fixture.config.commitments, [kind + "_seal"]: digest },
+      });
+      const reveal = { ...fixture.reveal, [kind]: { bytes: payload, salt_hex: salt } };
+      assert.throws(() => verifyReveal(seal, markdown, reveal), label);
+    }
+  }
 });
 
 test("reveal matches each independent seal, rejects early sealing and requires the eight ordered case IDs", () => {
