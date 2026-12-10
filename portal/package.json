@@ -39,6 +39,8 @@
     "sync:repos": "dotenv -e .env.local -- tsx scripts/jai-sync-repos.ts",
     "snapshot:motions": "node scripts/build-motion-snapshot.mjs --write",
     "snapshot:motions:check": "node scripts/build-motion-snapshot.mjs --check",
+    "surface:term": "node scripts/surface-terminal/surface-term.mjs",
+    "test:surface-term": "node --test scripts/surface-terminal/surface-term.test.mjs",
     "validate:format2": "node scripts/validate-package-format-2.mjs",
     "test": "echo \"Error: no test specified\" && exit 1",
     "export:audit-nexus": "dotenv -e .env.local -- tsx scripts/export-audit-nexus-events.ts",
