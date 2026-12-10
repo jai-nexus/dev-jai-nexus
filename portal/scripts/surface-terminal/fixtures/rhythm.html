@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- surface-terminal fixture: vertical rhythm. Pitches that are not multiples of
+     the row height (20px, 24px), a divided list, and misaligned columns. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fixture · rhythm</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #020617; color: #e2e8f0; font: 14px/16px system-ui, sans-serif; }
+  .p20 > div + div { margin-top: 4px; }
+  .p24 > div + div { margin-top: 8px; }
+  .divided > div { padding: 2px 0; border-bottom: 1px solid #334155; }
+  .cols { display: flex; gap: 32px; }
+  .cols .b { padding-top: 10px; }
+  .cols > div > div + div { margin-top: 6px; }
+  h2 { font-size: 14px; margin: 24px 0 8px; color: #94a3b8; }
+</style>
+</head>
+<body>
+  <h2>P20</h2>
+  <div class="p20" id="p20"></div>
+  <h2>P24</h2>
+  <div class="p24" id="p24"></div>
+  <h2>DIVIDED</h2>
+  <div class="divided" id="divided"></div>
+  <h2>COLUMNS</h2>
+  <div class="cols"><div class="a" id="ca"></div><div class="b" id="cb"></div></div>
+  <script>
+    const fill = (id, label, n) => {
+      const el = document.getElementById(id);
+      for (let i = 1; i <= n; i++) {
+        const d = document.createElement("div");
+        d.textContent = `${label}-${String(i).padStart(2, "0")}`;
+        el.appendChild(d);
+      }
+    };
+    fill("p20", "P20", 12);
+    fill("p24", "P24", 12);
+    fill("divided", "DIV", 6);
+    fill("ca", "COLA", 6);
+    fill("cb", "COLB", 6);
+  </script>
+</body>
+</html>

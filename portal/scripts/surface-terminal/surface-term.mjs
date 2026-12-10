@@ -10,16 +10,23 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { IR_SCHEMA, capture, launchBrowser } from "./lib/capture.mjs";
-import { DEFAULT_COLS, DEFAULT_ROWS, FITS, MODES, parseSize, rasterize } from "./lib/raster.mjs";
-import { FORMATS, diffAnsi, encode, toHtmlPre, toText } from "./lib/encode.mjs";
+import { IR_SCHEMAS, capture, launchBrowser } from "./lib/capture.mjs";
+import { DEFAULT_COLS, DEFAULT_ROWS, FITS, MODES, RHYTHMS, parseSize, rasterize } from "./lib/raster.mjs";
+import { FORMATS, FRAME_SCHEMA, diffAnsi, encode, frameFromJson, frameToJson, toAnsi, toHtml, toHtmlPre, toText } from "./lib/encode.mjs";
+import { FAIL_ON, diffFrames, diffToJson, formatReport, verdict } from "./lib/diff.mjs";
+import { applyOverlay, describeTarget, formatHitmap } from "./lib/hitmap.mjs";
+
+const OUT_FORMATS = [...FORMATS, "ir", "frame", "hitmap"];
+const DIFF_FORMATS = ["ansi", "ansi256", "text", "json", "html"];
 
 const HELP = `surface-term — render a web surface onto a character-cell canvas
 
 Usage
   surface-term <source> [options]
+  surface-term diff <A> <B> [options]        (also: --diff <A> <B>)
 
   <source>  http(s)/file URL, an .html file, or a saved capture (.ir.json)
+  <A> <B>   saved captures (.ir.json, rendered here) or frames (--format frame)
 
 Canvas
   --size <N|COLSxROWS|term>   canvas in cells: 64, 124x124, 200x60, term (default ${DEFAULT_COLS}x${DEFAULT_ROWS})
@@ -30,6 +37,8 @@ Canvas
   --mode hybrid|cells|pixels   hybrid: screenshot backgrounds + DOM text/borders (default)
                                cells: DOM only, no screenshot, fully deterministic
                                pixels: half-block thumbnail of the screenshot
+  --rhythm snap|linear         snap: each text line on a whole row, gaps rounded per line (default)
+                               linear: rows = page px / cell height
 
 Capture
   --viewport <px>      fix the layout width in CSS px (scale strategy: one layout, any canvas).
@@ -40,16 +49,30 @@ Capture
   --hide <selector>    leave matching elements out (repeatable)
   --wait <ms>          settle time after load (default 250)
   --color-scheme dark|light   (default dark)
+  --focus <selector>   focus an element before capture (focus state shows in the hit-map)
 
 Output
-  --format ansi|ansi256|text|html|ir   (default ansi; ir saves the capture for re-rendering)
+  --format ansi|ansi256|text|html|ir|frame|hitmap   (default ansi)
+                       ir: the capture, for re-rendering; frame: the rendered grid with
+                       labels and hit-map, for diff; hitmap: the interactive target table
+  --interactive        tag every visible control with its index: [1], [2], ...
+  --select <n>         with --interactive: highlight target n
   --sizes <list>       render several canvas sizes side by side, e.g. 32,64,124,200x60
                        (reflows per size; with --viewport or an .ir.json, scales one layout)
   --out <file>         write to a file instead of stdout
   --status             print a one-line status after the frame
   --watch [ms]         live mode: re-capture every ms (default 3000)
                        keys: j/k ↓/↑ scroll, space/b page, g/G top/bottom,
-                             m mode, f fit, r re-capture, q quit
+                             m mode, f fit, i hit-map overlay, Tab/Shift-Tab next/prev
+                             target, r re-capture, q quit
+
+Diff
+  --fail-on legibility|any|none   exit 1 on legibility regressions (default), on any
+                                  change, or never; exit 2 on usage errors
+  --format ansi|ansi256|text|json|html   ansi: highlighted B frame + report (default);
+                                  text: report only; json: machine-readable
+  IR inputs render in cells mode unless --mode is given, at their capture size
+  unless --size is given.
 `;
 
 function parseArgs(argv) {
@@ -79,6 +102,24 @@ function parseArgs(argv) {
         break;
       case "--mode":
         o.mode = take(i++, a);
+        break;
+      case "--rhythm":
+        o.rhythm = take(i++, a);
+        break;
+      case "--interactive":
+        o.interactive = true;
+        break;
+      case "--select":
+        o.select = Number(take(i++, a));
+        break;
+      case "--focus":
+        o.focus = take(i++, a);
+        break;
+      case "--diff":
+        o.diff = [take(i++, a), take(i++, a)];
+        break;
+      case "--fail-on":
+        o.failOn = take(i++, a);
         break;
       case "--viewport":
         o.viewport = Number(take(i++, a));
@@ -127,13 +168,25 @@ function parseArgs(argv) {
         break;
       default:
         if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
+        if (i === 0 && a === "diff") {
+          o.diff = [];
+          break;
+        }
+        if (o.diff && o.diff.length < 2) {
+          o.diff.push(a);
+          break;
+        }
         if (o.source) throw new Error(`unexpected argument ${a}`);
         o.source = a;
     }
   }
+  if (o.diff && o.diff.length !== 2) throw new Error("diff needs two inputs: diff <A> <B>");
+  if (o.rhythm && !RHYTHMS.includes(o.rhythm)) throw new Error(`--rhythm must be one of ${RHYTHMS.join(", ")}`);
+  if (o.failOn && !FAIL_ON.includes(o.failOn)) throw new Error(`--fail-on must be one of ${FAIL_ON.join(", ")}`);
+  if (o.diff && o.format && !DIFF_FORMATS.includes(o.format)) throw new Error(`diff --format must be one of ${DIFF_FORMATS.join(", ")}`);
   if (o.mode && !MODES.includes(o.mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}`);
   if (o.fit && !FITS.includes(o.fit)) throw new Error(`--fit must be one of ${FITS.join(", ")}`);
-  if (o.format && ![...FORMATS, "ir"].includes(o.format)) throw new Error(`--format must be one of ${[...FORMATS, "ir"].join(", ")}`);
+  if (!o.diff && o.format && !OUT_FORMATS.includes(o.format)) throw new Error(`--format must be one of ${OUT_FORMATS.join(", ")}`);
   return o;
 }
 
@@ -153,7 +206,7 @@ function rasterKind(mode) {
 
 function readIr(file) {
   const ir = JSON.parse(fs.readFileSync(file, "utf8"));
-  if (ir.schema !== IR_SCHEMA) throw new Error(`${file}: expected schema ${IR_SCHEMA}, got ${ir.schema}`);
+  if (!IR_SCHEMAS.includes(ir.schema)) throw new Error(`${file}: expected schema ${IR_SCHEMAS.join(" or ")}, got ${ir.schema}`);
   return ir;
 }
 
@@ -167,8 +220,9 @@ function sheet(irFor, sizes, opts, format) {
   return Promise.all(sizes.map(async spec => {
     const size = parseSize(spec);
     const ir = await irFor(size);
-    const { frame, meta } = rasterize(ir, { ...size, mode: opts.mode, fit: opts.fit, scroll: opts.scroll });
-    return { size, frame, meta, ir };
+    const result = rasterize(ir, renderOpts(opts, size));
+    const frame = opts.interactive ? applyOverlay(result.frame, result.hitmap, { selected: opts.select }) : result.frame;
+    return { size, frame, meta: result.meta, ir };
   })).then(renders => sheetOut(renders, format));
 }
 
@@ -194,6 +248,10 @@ ${cells}
     .join("\n");
 }
 
+function renderOpts(opts, size, over = {}) {
+  return { ...size, mode: opts.mode, fit: opts.fit, scroll: opts.scroll, rhythm: opts.rhythm, ...over };
+}
+
 function captureOpts(opts, size, browser) {
   return {
     size,
@@ -205,6 +263,7 @@ function captureOpts(opts, size, browser) {
     hide: opts.hide,
     waitMs: opts.waitMs,
     colorScheme: opts.colorScheme,
+    focus: opts.focus,
     browser,
   };
 }
@@ -213,6 +272,7 @@ async function once(opts) {
   const size = resolveSize(opts.size);
   const fromIr = opts.source.endsWith(".json");
   const format = opts.format ?? "ansi";
+  if (opts.sizes && ["frame", "hitmap"].includes(format)) throw new Error(`--format ${format} renders one canvas; drop --sizes`);
   if (opts.sizes && format !== "ir") {
     // Layout strategy: a saved IR or an explicit --viewport is one layout
     // scaled onto every canvas; otherwise each canvas reflows the surface.
@@ -240,30 +300,98 @@ async function once(opts) {
   if (format === "ir") {
     out = JSON.stringify(ir) + "\n";
   } else {
-    const { frame, meta } = rasterize(ir, { ...size, mode: opts.mode, fit: opts.fit, scroll: opts.scroll });
-    out = encode(frame, format, { title: ir.title, caption: statusLine(ir, meta) });
+    const result = rasterize(ir, renderOpts(opts, size));
+    const { meta, hitmap } = result;
+    if (format === "frame") out = JSON.stringify(frameToJson(result, { source: ir.source, title: ir.title })) + "\n";
+    else if (format === "hitmap") out = formatHitmap(hitmap);
+    else {
+      const frame = opts.interactive ? applyOverlay(result.frame, hitmap, { selected: opts.select }) : result.frame;
+      out = encode(frame, format, { title: ir.title, caption: statusLine(ir, meta) });
+      if (opts.interactive && format !== "html") out += formatHitmap(hitmap, { visibleOnly: true });
+    }
     if (opts.status && format !== "html") out += statusLine(ir, meta) + "\n";
   }
   if (opts.out) fs.writeFileSync(opts.out, out);
   else process.stdout.write(out);
 }
 
+function usage(message) {
+  const err = new Error(message);
+  err.usage = true;
+  return err;
+}
+
+/** Canvas size a capture was taken for (its reflow width and viewport rows). */
+function captureSize(ir) {
+  return parseSize({
+    cols: clampInt(Math.round(ir.viewport.width / ir.cell.w), 8, 1000),
+    rows: clampInt(Math.round(ir.viewport.height / ir.cell.h), 4, 1000),
+  });
+}
+
+function clampInt(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function loadDiffSide(file, opts) {
+  if (!/\.json$/i.test(file)) throw usage(`diff compares saved files, not live sources: save ${file} first with --format ir or --format frame`);
+  let obj;
+  try {
+    obj = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    throw usage(`${file}: ${err.message}`);
+  }
+  if (obj.schema === FRAME_SCHEMA) return frameFromJson(obj);
+  if (IR_SCHEMAS.includes(obj.schema)) {
+    const size = opts.size ? resolveSize(opts.size) : captureSize(obj);
+    return rasterize(obj, renderOpts({ ...opts, mode: opts.mode ?? "cells" }, size));
+  }
+  throw usage(`${file}: expected schema ${FRAME_SCHEMA} or ${IR_SCHEMAS.join(" / ")}, got ${obj.schema}`);
+}
+
+async function runDiff(opts) {
+  const [fileA, fileB] = opts.diff;
+  const a = loadDiffSide(fileA, opts);
+  const b = loadDiffSide(fileB, opts);
+  const failOn = opts.failOn ?? "legibility";
+  const diff = diffFrames(a, b);
+  const names = { a: path.basename(fileA), b: path.basename(fileB), failOn };
+  const code = verdict(diff, failOn);
+  const format = opts.format ?? "ansi";
+  let out;
+  if (format === "json") out = JSON.stringify({ a: fileA, b: fileB, failOn, verdict: code ? "fail" : "pass", ...diffToJson(diff) }, null, 2) + "\n";
+  else if (format === "text") out = formatReport(diff, names);
+  else if (format === "html") out = toHtml(diff.overlay, { title: "surface diff", caption: formatReport(diff, names) });
+  else out = toAnsi(diff.overlay, { depth: format === "ansi256" ? 256 : 24 }) + formatReport(diff, names);
+  if (opts.out) fs.writeFileSync(opts.out, out);
+  else process.stdout.write(out);
+  return code;
+}
+
 async function watch(opts) {
   if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("--watch needs an interactive terminal");
   if (opts.source.endsWith(".json")) throw new Error("--watch needs a live source, not a saved IR");
   const browser = await launchBrowser();
-  const state = { mode: opts.mode ?? "hybrid", fit: opts.fit ?? "width", scroll: opts.scroll ?? 0, ir: null, prev: null, busy: false, ms: 0, error: "" };
+  const state = { mode: opts.mode ?? "hybrid", fit: opts.fit ?? "width", scroll: opts.scroll ?? 0, ir: null, prev: null, busy: false, ms: 0, error: "", interactive: !!opts.interactive, sel: opts.select ?? null, hitmap: [] };
   const out = process.stdout;
   let size = resolveSize(opts.size);
 
   const draw = () => {
     if (!state.ir) return;
-    const { frame, meta } = rasterize(state.ir, { ...size, mode: state.mode, fit: state.fit, scroll: state.scroll });
+    const result = rasterize(state.ir, renderOpts(opts, size, { mode: state.mode, fit: state.fit, scroll: state.scroll }));
+    const { meta } = result;
     state.scroll = meta.scroll;
+    state.hitmap = result.hitmap;
+    const visible = result.hitmap.filter(e => e.vis);
+    if (state.sel != null && !visible.some(e => e.i === state.sel)) state.sel = null;
+    const frame = state.interactive ? applyOverlay(result.frame, result.hitmap, { selected: state.sel }) : result.frame;
     const termRows = Math.max(1, (out.rows || 25) - 1);
     out.write(diffAnsi(state.prev, frame, { maxRows: termRows, maxCols: out.columns || frame.cols }));
     state.prev = frame;
-    const line = statusLine(state.ir, meta, ` · capture ${state.ms}ms${state.error ? " · " + state.error : ""} · q quit`);
+    // The inspected target leads the line so narrow terminals still show it.
+    const lead = state.sel != null ? `${describeTarget(visible.find(e => e.i === state.sel))} · ` : "";
+    const hit = !state.interactive ? " · i targets" : state.sel != null ? "" : ` · ${visible.length}/${result.hitmap.length} targets · Tab inspect`;
+    const line = lead + statusLine(state.ir, meta, ` · capture ${state.ms}ms${state.error ? " · " + state.error : ""}${hit} · q quit`);
     out.write(`\x1b[${termRows + 1};1H\x1b[0;7m${line.slice(0, (out.columns || 80) - 1)}\x1b[0m\x1b[K`);
   };
 
@@ -306,6 +434,21 @@ async function watch(opts) {
     else if (k === "g") state.scroll = 0;
     else if (k === "G") state.scroll = Number.MAX_SAFE_INTEGER;
     else if (k === "f") state.fit = FITS[(FITS.indexOf(state.fit) + 1) % FITS.length];
+    else if (k === "i") {
+      state.interactive = !state.interactive;
+      if (!state.interactive) state.sel = null;
+    } else if (k === "\t" || k === "\x1b[Z") {
+      // Cycle through the targets visible on the canvas, in index order.
+      const visible = state.hitmap.filter(e => e.vis).map(e => e.i);
+      if (visible.length) {
+        state.interactive = true;
+        const at = visible.indexOf(state.sel);
+        const step = k === "\t" ? 1 : -1;
+        state.sel = at < 0 ? (step > 0 ? visible[0] : visible[visible.length - 1]) : visible[(at + step + visible.length) % visible.length];
+      }
+    } else if (k === "\x1b") {
+      state.sel = null;
+    }
     else if (k === "m") {
       const before = rasterKind(state.mode);
       state.mode = MODES[(MODES.indexOf(state.mode) + 1) % MODES.length];
@@ -329,7 +472,18 @@ async function watch(opts) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const opts = parseArgs(argv);
+  const diffing = argv[0] === "diff" || argv.includes("--diff");
+  let opts;
+  try {
+    opts = parseArgs(argv);
+    if (opts.diff) return await runDiff(opts);
+  } catch (err) {
+    if (diffing && (err.usage || !opts)) {
+      process.stderr.write(`surface-term diff: ${err.message || err}\n`);
+      return 2;
+    }
+    throw err;
+  }
   if (opts.help || !opts.source) {
     process.stdout.write(HELP);
     return opts.help ? 0 : 1;

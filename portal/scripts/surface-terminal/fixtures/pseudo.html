@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- surface-terminal fixture: ::before / ::after content, counters, quotes, and ::marker. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fixture · pseudo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #020617; color: #e2e8f0; font: 14px/20px system-ui, sans-serif; }
+  section { margin: 0 0 16px; }
+  .crumbs { display: flex; list-style: none; margin: 0; padding: 0; }
+  .crumbs li + li::before { content: "/"; padding: 0 6px; color: #64748b; }
+  .badge { display: inline-block; padding: 2px 8px; margin-right: 8px; border: 1px solid #334155; }
+  .badge.live::before { content: "● "; color: #34d399; }
+  .badge.ext::after { content: " \2197"; }
+  .chip::before { content: "[" attr(data-kind) "] "; color: #fbbf24; }
+  ol.steps { counter-reset: step; list-style: none; padding: 0; margin: 0; }
+  ol.steps li::before { counter-increment: step; content: "Step " counter(step) ": "; font-weight: 700; }
+  ol.toc { counter-reset: sec; list-style: none; padding-left: 16px; margin: 0; }
+  ol.toc li { counter-increment: sec; }
+  ol.toc li::before { content: counters(sec, ".") " "; color: #94a3b8; }
+  ul, ol.m { margin: 0; padding-left: 40px; }
+  ul.square { list-style: square; }
+  ol.roman { list-style: upper-roman; }
+  ul.arrow li::marker { content: "▸ "; color: #38bdf8; }
+  ul.str { list-style-type: "→ "; }
+  ul.none { list-style: none; }
+  .bar::before { content: ""; display: block; height: 6px; margin-bottom: 4px; background: #f59e0b; }
+  .icon::after { content: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='%2338bdf8'/></svg>"); margin-left: 6px; }
+</style>
+</head>
+<body>
+  <section><ol class="crumbs"><li>operator</li><li>registry</li><li>repos</li></ol></section>
+  <section><span class="badge live">LIVE</span><span class="badge ext">DOCS</span><span class="chip" data-kind="FIXTURE">SYN-0001</span></section>
+  <section><ol class="steps"><li>Frame the problem</li><li>Draft the proposal</li><li>Challenge it</li></ol></section>
+  <section><ol class="toc"><li>Intro<ol class="toc"><li>Scope</li><li>Terms</li></ol></li><li>Method</li></ol></section>
+  <section><ul class="disc"><li>disc item</li><li>second disc</li></ul></section>
+  <section><ul class="square"><li>square item</li></ul></section>
+  <section><ol class="m" start="3"><li>third</li><li>fourth</li><li value="10">tenth</li><li>eleventh</li></ol></section>
+  <section><ol class="m roman"><li>roman one</li><li>roman two</li></ol></section>
+  <section><ol class="m" reversed><li>rev three</li><li>rev two</li><li>rev one</li></ol></section>
+  <section><ul class="arrow"><li>custom marker</li></ul></section>
+  <section><ul class="str"><li>string marker</li></ul></section>
+  <section><ul class="none"><li>no marker</li></ul></section>
+  <section><p>Quote: <q>governed change</q> ends.</p></section>
+  <section><div class="bar">BAR BELOW DECOR</div></section>
+  <section><span class="icon">ICON AFTER</span></section>
+</body>
+</html>

@@ -2,8 +2,10 @@
 // Frame -> bytes. Encoders never change the frame; they only serialize it.
 
 import { hex, xterm256 } from "./cells.mjs";
+import { Frame } from "./raster.mjs";
 
 export const FORMATS = ["ansi", "ansi256", "text", "html"];
+export const FRAME_SCHEMA = "jai.surface-term.frame.v0";
 
 const ESC = "\x1b[";
 
@@ -14,6 +16,7 @@ function sgr(frame, i, depth) {
   const parts = ["0"];
   if (a & 1) parts.push("1");
   if (a & 2) parts.push("4");
+  if (a & 4) parts.push("9");
   if (depth === 256) parts.push(`38;5;${xterm256(fg)}`, `48;5;${xterm256(bg)}`);
   else parts.push(`38;2;${fg.join(";")}`, `48;2;${bg.join(";")}`);
   return `${ESC}${parts.join(";")}m`;
@@ -73,7 +76,8 @@ export function toHtmlPre(frame, { fontPx = 10 } = {}) {
       if (!run) return;
       const [fg, bg, a] = key.split("|");
       const weight = Number(a) & 1 ? "font-weight:700;" : "";
-      const under = Number(a) & 2 ? "text-decoration:underline;" : "";
+      const deco = [Number(a) & 2 ? "underline" : "", Number(a) & 4 ? "line-through" : ""].filter(Boolean).join(" ");
+      const under = deco ? `text-decoration:${deco};` : "";
       line += `<span style="color:${fg};background:${bg};${weight}${under}display:inline-block;height:100%;vertical-align:top">${esc(run)}</span>`;
       run = "";
     };
@@ -96,7 +100,7 @@ export function toHtmlPre(frame, { fontPx = 10 } = {}) {
 export function toHtml(frame, { title = "surface-terminal", caption = "", fontPx = 10 } = {}) {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${esc(title)}</title>
-<style>body{margin:0;padding:16px;background:#0b0f19;color:#94a3b8;font:12px system-ui,sans-serif}figcaption{margin:0 0 8px}</style>
+<style>body{margin:0;padding:16px;background:#0b0f19;color:#94a3b8;font:12px system-ui,sans-serif}figcaption{margin:0 0 8px;white-space:pre-wrap;font-family:ui-monospace,monospace}</style>
 </head><body><figure style="margin:0"><figcaption>${esc(caption)}</figcaption>
 ${toHtmlPre(frame, { fontPx })}
 </figure></body></html>
@@ -140,4 +144,39 @@ function rowEqual(a, b, r) {
     }
   }
   return true;
+}
+
+/**
+ * A rendered frame as JSON (schema jai.surface-term.frame.v0): cells, colors,
+ * attributes, plus the label report, collisions and hit-map from rasterize().
+ * This is what `surface-term diff` compares when no IR is at hand.
+ */
+export function frameToJson(result, { source = "", title = "" } = {}) {
+  const { frame, meta = {}, labels = [], collisions = [], hitmap = [] } = result;
+  return {
+    schema: FRAME_SCHEMA,
+    source,
+    title,
+    cols: frame.cols,
+    rows: frame.rows,
+    meta,
+    ch: frame.ch,
+    fg: Buffer.from(frame.fg).toString("base64"),
+    bg: Buffer.from(frame.bg).toString("base64"),
+    attr: Buffer.from(frame.attr).toString("base64"),
+    labels,
+    collisions,
+    hitmap,
+  };
+}
+
+export function frameFromJson(obj) {
+  if (obj?.schema !== FRAME_SCHEMA) throw new Error(`expected schema ${FRAME_SCHEMA}, got ${obj?.schema}`);
+  const frame = new Frame(obj.cols, obj.rows);
+  if (obj.ch.length !== obj.cols * obj.rows) throw new Error("frame: cell count does not match cols x rows");
+  frame.ch = obj.ch.slice();
+  frame.fg.set(Buffer.from(obj.fg, "base64"));
+  frame.bg.set(Buffer.from(obj.bg, "base64"));
+  frame.attr.set(Buffer.from(obj.attr, "base64"));
+  return { frame, meta: obj.meta ?? {}, labels: obj.labels ?? [], collisions: obj.collisions ?? [], hitmap: obj.hitmap ?? [], source: obj.source, title: obj.title };
 }

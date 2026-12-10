@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- surface-terminal fixture: interactive targets for the hit-map. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fixture · interactive</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #020617; color: #e2e8f0; font: 14px/20px system-ui, sans-serif; }
+  nav a { color: #7dd3fc; margin-right: 16px; }
+  section { margin: 0 0 16px; }
+  button, input, select, textarea { font: inherit; color: #e2e8f0; background: #0f172a; border: 1px solid #334155; padding: 4px 8px; }
+  button[disabled] { color: #64748b; }
+  .cover-host { position: relative; height: 40px; }
+  .cover { position: absolute; inset: 0; z-index: 10; background: #1e293b; padding: 8px; }
+  .gone { display: none; }
+  .ghost { visibility: hidden; }
+  [role="button"], [tabindex] { display: inline-block; padding: 4px 8px; border: 1px dashed #475569; }
+</style>
+</head>
+<body>
+  <nav><a href="/operator">Operator</a><a href="/operator/work">Work</a><a href="/docs" aria-label="Documentation">?</a></nav>
+  <section>
+    <button>Save draft</button>
+    <button disabled>Ratify</button>
+    <button aria-pressed="true">Pinned</button>
+    <a href="/blocked" aria-disabled="true">Blocked link</a>
+  </section>
+  <section>
+    <label for="q">Search</label> <input id="q" placeholder="motion id" autofocus>
+    <input value="motion-0248" aria-label="Current motion">
+    <input type="checkbox" checked aria-label="Include ratified">
+    <input type="radio" name="r" aria-label="Lane A">
+    <input type="hidden" name="secret" value="x">
+  </section>
+  <section>
+    <select aria-label="Mode"><option>cells</option><option selected>hybrid</option></select>
+    <textarea placeholder="notes" rows="2"></textarea>
+  </section>
+  <section>
+    <div role="button" tabindex="0">Role button</div>
+    <span tabindex="0">Focusable span</span>
+    <details><summary>More options</summary></details>
+  </section>
+  <section>
+    <button class="gone">Gone</button>
+    <button class="ghost">Ghost</button>
+  </section>
+  <section class="cover-host"><button>Covered action</button><div class="cover">OPAQUE COVER</div></section>
+</body>
+</html>

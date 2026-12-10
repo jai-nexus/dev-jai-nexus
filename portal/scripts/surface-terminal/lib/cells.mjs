@@ -35,6 +35,21 @@ export function sameRgb(a, b) {
   return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }
 
+/** WCAG 2 relative luminance and contrast ratio. */
+export function luminance(rgb) {
+  const f = v => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+}
+
+export function contrast(a, b) {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
 export function hex(rgb) {
   return "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
 }
