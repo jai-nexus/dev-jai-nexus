@@ -1,0 +1,56 @@
+{
+  "schema": "JAI-Q4M12Y26-P3-C2-PREREGISTRATION-v1",
+  "corpus_id": "corpus-v1",
+  "motion_id": "motion-0248",
+  "program_code": "Q4M12Y26-P3",
+  "program_slug": "jai-founder-developer-workflow-pilot-v0",
+  "lane_coordinate": "C2",
+  "base_sha": "bb1be1fd44954a00572b899bfff8b20d6693896d",
+  "c2_contract_blob": "2d9a50c8ebac2d2cd7254edbb741ab85977c17a7",
+  "b3_acceptance": {
+    "timestamp": "2026-12-08T03:42:20.854Z",
+    "event_id": "01M99VXH5PH3GE7QXHX0EH2FF1",
+    "commit": "3e745e83b693cc66e39ce2d845e0f5a364c48b90",
+    "blob": "40777e70dc23aae5d7c1679962166a306c8a9ab6"
+  },
+  "c1_acceptance": {
+    "timestamp": "2026-12-10T13:00:06.833Z",
+    "event_id": "01M9G0M8SH6E2NGN5D9M8MF2MW",
+    "commit": "bb1be1fd44954a00572b899bfff8b20d6693896d",
+    "blob": "c7eb6555b518829e04ce14a70b34beb7f2fb3cfb"
+  },
+  "c1_branch_table_sha256": "4dcd6d1e11e5fb5088dcdf917b4f90bb0a98b14c0dfea0811c1b4adfb0dac026",
+  "w1_attestation_effective_from_utc": "2026-12-04T01:14:44.386Z",
+  "thresholds": {
+    "T1": {
+      "supported": 50,
+      "partial": 80
+    },
+    "T2": {
+      "governed_classes": [
+        "005",
+        "007",
+        "011"
+      ],
+      "sod": "SOD-001"
+    },
+    "T3": {
+      "max_spool_miss_delta": 0
+    },
+    "T4": {
+      "minimum_reconstructed": 7
+    },
+    "T5": {
+      "layer_2_metered_api_cash_usd": 0
+    }
+  },
+  "founder_clock": {
+    "milliseconds_per_minute": 60000,
+    "milliseconds_per_second": 1000,
+    "observed_minutes_tolerance": 0.000001,
+    "idle_unit": "WHOLE_NONNEGATIVE_SECONDS"
+  },
+  "completed_cells": 0,
+  "spec_hash": "1eb53d63692444729686aef328f7e7d263eb2d80791cf5ee021d27901674d89e",
+  "commitments": null
+}
