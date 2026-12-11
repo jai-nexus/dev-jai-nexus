@@ -148,6 +148,27 @@ export async function capture(source, opts) {
       });
       ir.raster = { kind: opts.raster, pinsHidden: opts.raster === "chrome", ...(await downsample(context, png, geo.cell.w, geo.cell.h / 2)) };
     }
+    if (opts.dots) {
+      // --mode braille: each media box's own pixels at Braille dot pitch
+      // (cell.w / 2 x cell.h / 4 px), as luma, plus its mean color.
+      const media = ir.boxes.filter(b => b.k === "media" && b.scene == null && b.r[2] >= 1 && b.r[3] >= 1);
+      if (media.length) {
+        const png = await page.screenshot({
+          clip: { x: 0, y: 0, width: dom.page.width, height: dom.page.height },
+          animations: "disabled",
+          caret: "hide",
+        });
+        const grids = await sampleDots(context, png, media.map(b => b.r), geo.cell.w / 2, geo.cell.h / 4);
+        const [pr, pg, pb] = dom.page.bg;
+        const darkPage = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb < 128;
+        media.forEach((b, k) => {
+          if (!grids[k]) return;
+          b.dots = { w: grids[k].w, h: grids[k].h, data: grids[k].data };
+          b.tint = darkPage ? grids[k].tintHi : grids[k].tintLo;
+        });
+      }
+      ir.dots = { pitch: [geo.cell.w / 2, geo.cell.h / 4], media: media.length };
+    }
     if (notes.length) ir.notes = notes;
     ir.captureMs = Date.now() - started;
     return ir;
@@ -250,6 +271,71 @@ async function downsample(context, png, sw, sh) {
         return { w, h, sw, sh, data: btoa(bin) };
       },
       { b64: png.toString("base64"), sw, sh },
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+/**
+ * Sample page-px rects of a screenshot into luma grids at (dw x dh) px per dot.
+ * Each grid: { w, h, data: base64 luma bytes, tintHi, tintLo }: the mean
+ * colors of the brighter and darker halves (the "ink" on dark / light pages).
+ */
+async function sampleDots(context, png, rects, dw, dh) {
+  const page = await context.newPage();
+  try {
+    return await page.evaluate(
+      async ({ b64, rects, dw, dh }) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + b64;
+        await img.decode();
+        const W = img.naturalWidth;
+        const H = img.naturalHeight;
+        const canvas = document.createElement("canvas");
+        canvas.width = W;
+        canvas.height = H;
+        const g = canvas.getContext("2d", { willReadFrequently: true });
+        g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, W, H).data;
+        return rects.map(([rx, ry, rw, rh]) => {
+          const w = Math.max(1, Math.round(rw / dw));
+          const h = Math.max(1, Math.round(rh / dh));
+          const out = new Uint8Array(w * h);
+          const rgb = [];
+          for (let sy = 0; sy < h; sy++) {
+            const y0 = Math.max(0, Math.floor(ry + (sy * rh) / h));
+            const y1 = Math.min(H, Math.max(y0 + 1, Math.floor(ry + ((sy + 1) * rh) / h)));
+            for (let sx = 0; sx < w; sx++) {
+              const x0 = Math.max(0, Math.floor(rx + (sx * rw) / w));
+              const x1 = Math.min(W, Math.max(x0 + 1, Math.floor(rx + ((sx + 1) * rw) / w)));
+              let r = 0, gg = 0, b = 0, n = 0;
+              for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                  const k = (y * W + x) * 4;
+                  r += d[k];
+                  gg += d[k + 1];
+                  b += d[k + 2];
+                  n++;
+                }
+              }
+              if (!n) continue;
+              r /= n;
+              gg /= n;
+              b /= n;
+              out[sy * w + sx] = Math.round(0.2126 * r + 0.7152 * gg + 0.0722 * b);
+              rgb.push([r, gg, b, out[sy * w + sx]]);
+            }
+          }
+          rgb.sort((p, q) => p[3] - q[3]);
+          const mean = list => [0, 1, 2].map(c => Math.round(list.reduce((t, p) => t + p[c], 0) / Math.max(1, list.length)));
+          const half = Math.floor(rgb.length / 2);
+          let bin = "";
+          for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+          return { w, h, data: btoa(bin), tintHi: mean(rgb.slice(half)), tintLo: mean(rgb.slice(0, Math.max(1, half))) };
+        });
+      },
+      { b64: png.toString("base64"), rects, dw, dh },
     );
   } finally {
     await page.close();
@@ -897,7 +983,9 @@ function collectSurface({ hide, cellW, maxHeight }) {
     const id = ++seq;
     const visible = cs.visibility === "visible";
     const r = rectOf(el);
-    const media = MEDIA.has(tag) || el.hasAttribute("data-st-media");
+    // data-jai-scene islands are opaque media rendered by the Braille scene engine.
+    const scene = el.getAttribute("data-jai-scene");
+    const media = MEDIA.has(tag) || el.hasAttribute("data-st-media") || scene != null;
     const position = cs.position;
 
     // Stacking: which paint group does this element (and its subtree) join?
@@ -982,6 +1070,7 @@ function collectSurface({ hide, cellW, maxHeight }) {
         if (isMedia) {
           box.k = "media";
           box.fg = fade(rgba(cs.color), op);
+          if (scene != null) box.scene = scene;
         }
         boxes.push(box);
         (isMedia && !grp ? inlineList : selfList).push(box);

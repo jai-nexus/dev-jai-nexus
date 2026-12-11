@@ -10,6 +10,7 @@ import { capture, launchBrowser } from "./lib/capture.mjs";
 import { rasterize } from "./lib/raster.mjs";
 import { toText } from "./lib/encode.mjs";
 import { diffFrames } from "./lib/diff.mjs";
+import { frameEvidence, rasterizeBraille } from "./lib/braille-fuse.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const fixture = (name, query = "") => pathToFileURL(path.join(HERE, "fixtures", name)).href + query;
@@ -131,4 +132,42 @@ test("diff on two captures flags the labels a modal covers", { skip }, async () 
   assert.ok(d.labels.some(l => l.kind === "added" && l.t === "MODAL TITLE"));
   assert.ok(d.regressions.some(g => g.kind === "covered"));
   assert.equal(diffFrames(a, a).regressions.length, 0);
+});
+
+test("--mode braille: canvas and svg pixels become dots, data-jai-scene islands render, DOM text and targets stay", { skip }, async () => {
+  const ir = await grab(fixture("braille.html"), 100, 24, { dots: true });
+  const media = ir.boxes.filter(b => b.k === "media");
+  const island = media.find(b => b.scene != null);
+  assert.ok(island, "the data-jai-scene element is captured as a scene island");
+  assert.equal(JSON.parse(island.scene).type, "force");
+  assert.equal(island.dots, undefined, "islands are rendered, not sampled");
+  const canvas = media.find(b => b.dots && b.r[2] === 320);
+  assert.deepEqual([canvas.dots.w, canvas.dots.h], [80, 48], "sampled at cell.w/2 x cell.h/4 px per dot");
+  assert.ok(canvas.tint[2] > canvas.tint[0], "the stroke color (sky) is the tint on a dark page");
+  assert.deepEqual(ir.dots.pitch, [4, 4]);
+
+  const res = rasterizeBraille(ir, { cols: 100, rows: 24 });
+  const rows = toText(res.frame).split("\n");
+  const isDots = ch => ch.codePointAt(0) > 0x2800 && ch.codePointAt(0) <= 0x28ff;
+  assert.match(rows.join("\n"), /TELEMETRY · BRAILLE FUSION/);
+  assert.match(rows.join("\n"), /Caption under the plots\./);
+  assert.doesNotMatch(rows.join("\n"), /fallback text never shown/);
+  assert.match(rows.join("\n"), /┌─ MESH ─+┐/);
+  // the sine wave: dots in every column band of the canvas outside the badge
+  const [c0, r0] = [2, 2];
+  let lit = 0;
+  for (let r = r0; r < r0 + 12; r++) for (let c = c0; c < c0 + 40; c++) if (isDots(res.frame.ch[r * 100 + c])) lit++;
+  assert.ok(lit > 40, `canvas stroke in Braille (${lit} cells)`);
+  // the opaque badge erased the dots under it and kept its text
+  const badge = rows.findIndex(l => l.includes("COVERED"));
+  const bc = rows[badge].indexOf("COVERED");
+  for (const r of [badge - 1, badge]) for (let c = bc - 1; c < bc + 9; c++) assert.ok(!isDots(res.frame.ch[r * 100 + c]), `badge cell ${c},${r}`);
+  // unified hit-map: DOM button first, then the island's nodes
+  assert.deepEqual(res.hitmap.map(e => e.name), ["Refresh", "EDGE", "CORE", "LEDGER"]);
+  assert.deepEqual(res.hitmap.map(e => e.i), [1, 2, 3, 4]);
+  assert.ok(res.hitmap.every(e => e.vis));
+  // a recapture renders the same locked frame
+  const again = rasterizeBraille(await grab(fixture("braille.html"), 100, 24, { dots: true }), { cols: 100, rows: 24 });
+  assert.equal(frameEvidence(again.frame).sha256, frameEvidence(res.frame).sha256);
+  assert.equal(diffFrames(res, again).cells.changed, 0);
 });

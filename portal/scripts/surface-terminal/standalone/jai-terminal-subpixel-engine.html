@@ -1,0 +1,2261 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JAI::TERMINAL // ::: Sub-Pixel Complex Graph &amp; Telemetry Engine</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --void: #000000;
+      --chrome: #09090C;
+      --subbar: #0D0D12;
+      --pill: #14141C;
+      --pill-hover: #1F1F2B;
+      --border: #22222A;
+      --border-hi: #3E3E4C;
+      --fg: #FFFFFF;
+      --sec: #A1A1AA;
+      --dim: #62626E;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--void);
+      color: var(--fg);
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background-color: var(--void);
+    }
+
+    .jai-pill {
+      background-color: var(--pill);
+      color: var(--sec);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+      white-space: nowrap;
+      user-select: none;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .jai-pill:hover {
+      background-color: var(--pill-hover);
+      border-color: var(--border-hi);
+      color: var(--fg);
+    }
+    .jai-pill.is-active {
+      background-color: var(--fg);
+      color: var(--void);
+      border-color: var(--fg);
+      font-weight: 700;
+    }
+
+    pre.braille-pre {
+      margin: 0;
+      padding: 0;
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-ligatures: none;
+      letter-spacing: 0;
+      white-space: pre;
+      user-select: text;
+      cursor: text;
+      color: #FFFFFF;
+      background-color: #000000;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--chrome); }
+    ::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+  <!-- Hidden Monospace Width Probe for <pre> Unicode Mode -->
+  <span id="domFontProbe" aria-hidden="true" style="position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;font-family:'JetBrains Mono',monospace;white-space:pre;">⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿</span>
+
+  <!-- Non-Blocking Copy Confirmation Toast -->
+  <div id="copyToast" style="display:none;pointer-events:none;background:#FFFFFF;color:#000000;" class="fixed top-14 right-4 z-50 px-3.5 py-2 rounded border border-white font-mono text-xs font-bold shadow-2xl items-center gap-2">
+    <span>:::</span>
+    <span id="copyToastMsg">Copied Unicode Braille Frame</span>
+  </div>
+
+  <div class="app-shell">
+
+    <!-- =================================================================== -->
+    <!-- 1. TOP NAMESPACE HEADER BAR (flex-shrink: 0)                        -->
+    <!-- =================================================================== -->
+    <header class="shrink-0 border-b px-3 py-1.5 flex flex-wrap items-center justify-between gap-2" style="background-color: var(--chrome); border-color: var(--border);">
+
+      <!-- Left: 10x4 Sub-Pixel ::: Status Spinner + 6 Complex Graph Namespace Tabs -->
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <div class="flex items-center gap-2 px-2 py-1 rounded border" style="background-color: var(--void); border-color: var(--border-hi);">
+          <canvas id="headerColonCanvas" width="45" height="18" class="block" title="10×4 Sub-Pixel Particle ::: Status (45° Divergence -> 280ms Quintic Lock)"></canvas>
+          <span id="activeNsTitle" class="text-xs font-bold tracking-wider text-white">JAI::TERMINAL::OVERVIEW</span>
+        </div>
+
+        <nav class="flex flex-wrap items-center gap-1 text-[11px]" role="tablist" aria-label="Complex Graph Namespaces">
+          <button type="button" data-ns="OVERVIEW" class="ns-tab jai-pill is-active px-2.5 py-1">::OVERVIEW</button>
+          <button type="button" data-ns="SURFACE3D" class="ns-tab jai-pill px-2.5 py-1">::SURFACE3D</button>
+          <button type="button" data-ns="SPECTRAL" class="ns-tab jai-pill px-2.5 py-1">::SPECTRAL</button>
+          <button type="button" data-ns="FINANCE" class="ns-tab jai-pill px-2.5 py-1">::FINANCE</button>
+          <button type="button" data-ns="TOPOLOGY" class="ns-tab jai-pill px-2.5 py-1">::TOPOLOGY</button>
+          <button type="button" data-ns="STATS" class="ns-tab jai-pill px-2.5 py-1">::STATS</button>
+        </nav>
+      </div>
+
+      <!-- Right: THINKING / STOP->FILL + Speed (0.5x..5.0x) + Copy Unicode + Canvas/<pre> -->
+      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <button id="btnThinking" type="button" class="jai-pill is-active px-2.5 py-1 flex items-center gap-1.5" title="Probabilistic Thinking Motion">
+          <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+          <span>THINKING</span>
+        </button>
+        <button id="btnStopFill" type="button" class="jai-pill px-2.5 py-1 flex items-center gap-1.5" title="280ms Quintic Animate-to-Fill Standby">
+          <span class="w-1.5 h-1.5 bg-current"></span>
+          <span>STOP → FILL</span>
+        </button>
+
+        <select id="selectSpeed" class="jai-pill px-2 py-1 text-[11px] font-bold outline-none" aria-label="Speed Multiplier">
+          <option value="0.5" style="background:#09090C;color:#FFF;">0.5×</option>
+          <option value="1.0" selected style="background:#09090C;color:#FFF;">1.0×</option>
+          <option value="2.0" style="background:#09090C;color:#FFF;">2.0×</option>
+          <option value="3.0" style="background:#09090C;color:#FFF;">3.0×</option>
+          <option value="4.0" style="background:#09090C;color:#FFF;">4.0×</option>
+          <option value="5.0" style="background:#09090C;color:#FFF;">5.0×</option>
+        </select>
+
+        <button id="btnCopyUnicode" type="button" class="jai-pill px-2.5 py-1 font-semibold" title="Copy current graph frame as pure UTF-8 Unicode Braille">
+          Copy ::: Unicode
+        </button>
+        <button id="btnModeToggle" type="button" class="jai-pill px-2.5 py-1" title="Switch between 60fps HiDPI Canvas and Drag-Selectable <pre> Unicode">
+          Mode: Canvas 60fps
+        </button>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- 2. CONTEXTUAL SUB-PRESET & GRID RESOLUTION BAR (flex-shrink: 0)     -->
+    <!-- =================================================================== -->
+    <div class="shrink-0 border-b px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-[10.5px]" style="background-color: var(--subbar); border-color: var(--border);">
+      <!-- Dynamic Sub-Mode Pills for Active Namespace -->
+      <div id="subPresetContainer" class="flex flex-wrap items-center gap-1">
+        <!-- Populated dynamically when switching namespaces -->
+      </div>
+
+      <!-- Grid Size Presets + Live Sub-Pixel Pitch Telemetry -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span style="color: var(--dim);">GRID:</span>
+        <button type="button" data-grid="AUTO" class="grid-btn jai-pill is-active px-2 py-0.5">Auto-Fit</button>
+        <button type="button" data-grid="152x44" class="grid-btn jai-pill px-2 py-0.5">152×44 Wide</button>
+        <button type="button" data-grid="120x40" class="grid-btn jai-pill px-2 py-0.5">120×40 Std</button>
+        <button type="button" data-grid="88x36" class="grid-btn jai-pill px-2 py-0.5">88×36 Compact</button>
+        <span id="gridTelemetryLabel" class="hidden xl:inline-block ml-1 px-2 py-0.5 rounded border" style="background:#000;border-color:var(--border);color:var(--sec);">
+          120×40 CELLS · 240×160 DOTS (1:1)
+        </span>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 3. CENTRAL 1:1 SUB-PIXEL BRAILLE VIEWPORT (flex: 1; min-height: 0)  -->
+    <!-- =================================================================== -->
+    <main id="viewportStage" class="flex-1 min-h-0 overflow-auto flex items-center justify-center p-2" style="background-color: var(--void);">
+      <div id="ttyFrame" class="rounded border overflow-hidden shrink-0" style="border-color: var(--border-hi); background-color: #000000;">
+        <canvas id="brailleCanvas" class="block cursor-crosshair"></canvas>
+        <div id="braillePreWrap" class="hidden p-1.5 overflow-auto">
+          <pre id="braillePre" class="braille-pre"></pre>
+        </div>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- 4. PINNED COMMAND BAR & JAI::STDOUT CONSOLE (flex-shrink: 0)        -->
+    <!-- =================================================================== -->
+    <footer class="shrink-0 border-t px-3 py-2 space-y-1.5" style="background-color: var(--chrome); border-color: var(--border);">
+
+      <!-- Quick Clickable Namespace & Graph Chips -->
+      <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[10.5px]">
+        <span class="font-bold uppercase shrink-0" style="color: var(--dim);">QUICK:</span>
+        <button type="button" data-cmd="::OVERVIEW" class="quick-chip jai-pill px-2 py-0.5">::OVERVIEW</button>
+        <button type="button" data-cmd="::SURFACE3D" class="quick-chip jai-pill px-2 py-0.5">::SURFACE3D</button>
+        <button type="button" data-cmd="::PULSAR" class="quick-chip jai-pill px-2 py-0.5">::PULSAR</button>
+        <button type="button" data-cmd="::LORENZ" class="quick-chip jai-pill px-2 py-0.5">::LORENZ</button>
+        <button type="button" data-cmd="::FINANCE" class="quick-chip jai-pill px-2 py-0.5">::FINANCE</button>
+        <button type="button" data-cmd="::SANKEY" class="quick-chip jai-pill px-2 py-0.5">::SANKEY</button>
+        <button type="button" data-cmd="::FORCE" class="quick-chip jai-pill px-2 py-0.5">::FORCE</button>
+        <button type="button" data-cmd="::STATS" class="quick-chip jai-pill px-2 py-0.5">::STATS</button>
+        <button type="button" data-cmd="::THINK" class="quick-chip jai-pill px-2 py-0.5">::THINK</button>
+        <button type="button" data-cmd="::STOP" class="quick-chip jai-pill px-2 py-0.5">::STOP</button>
+        <button type="button" data-cmd="::COPY" class="quick-chip jai-pill px-2 py-0.5">::COPY</button>
+        <button type="button" data-cmd="::DOM" class="quick-chip jai-pill px-2 py-0.5">::DOM</button>
+      </div>
+
+      <!-- Prompt Input Row (Pure Flex DIV — Zero Form Reload, Zero Key Hijacking!) -->
+      <div class="flex items-center gap-2">
+        <div class="flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded border" style="background-color: #000000; border-color: var(--border-hi);">
+          <label for="cmdInput" class="text-xs font-bold shrink-0 select-none" style="color: var(--fg);">JAI::TERMINAL::&gt;</label>
+          <input
+            id="cmdInput"
+            type="text"
+            placeholder="Type namespace or command (e.g. ::SURFACE3D::LOSS, ::PULSAR, ::SANKEY, ::SPEED 3, ::COPY)..."
+            autocomplete="off"
+            spellcheck="false"
+            class="flex-1 min-w-[120px] bg-transparent border-none outline-none text-xs text-white font-mono"
+          />
+        </div>
+        <button
+          id="sendBtn"
+          type="button"
+          class="px-4 py-1.5 rounded text-xs font-bold uppercase tracking-wider cursor-pointer shrink-0 transition-opacity hover:opacity-90"
+          style="background-color: #FFFFFF; color: #000000; border: 1px solid #FFFFFF;"
+        >
+          SEND ↵
+        </button>
+      </div>
+
+      <!-- Compact 3-Line Scrollable JAI::STDOUT Receipt Console -->
+      <div class="rounded border px-2.5 py-1 flex flex-col" style="background-color: #000000; border-color: var(--border);">
+        <div id="stdoutLog" class="text-[11px] leading-snug overflow-y-auto space-y-0.5" style="height: 48px;"></div>
+      </div>
+
+    </footer>
+
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- STRICT ZERO-COLLISION SUB-PIXEL COMPLEX GRAPH ENGINE                  -->
+  <!-- ===================================================================== -->
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      (function () {
+        'use strict';
+
+        // Unicode Braille 2x4 Bitmask Lookup: BRAILLE_BITS[dy 0..3][dx 0..1]
+        const BRAILLE_BITS = [
+          [0x01, 0x08], // row 0
+          [0x02, 0x10], // row 1
+          [0x04, 0x20], // row 2
+          [0x40, 0x80]  // row 3
+        ];
+
+        // Canonical 4x4 Bayer Threshold Matrix (0..15)
+        const BAYER4 = [
+           0,  8,  2, 10,
+          12,  4, 14,  6,
+           3, 11,  1,  9,
+          15,  7, 13,  5
+        ];
+
+        const SUB_MODES = {
+          OVERVIEW: [
+            { id: 'BENTO', label: '::BENTO (4-Quadrant Live Matrix)' }
+          ],
+          SURFACE3D: [
+            { id: 'SINC',   label: '::SINC (sin(r)/r Wave)' },
+            { id: 'LOSS',   label: '::LOSS (Twin-Well Neural Landscape)' },
+            { id: 'SADDLE', label: '::SADDLE (Hyperbolic Paraboloid)' },
+            { id: 'TORUS',  label: '::TORUS (Twisted Torus Field)' }
+          ],
+          SPECTRAL: [
+            { id: 'PULSAR',    label: '::PULSAR (22-Ridge Horizon Joyplot)' },
+            { id: 'LORENZ',    label: '::LORENZ (3D Strange Attractor)' },
+            { id: 'LISSAJOUS', label: '::LISSAJOUS (Phase Matrix + FFT)' }
+          ],
+          FINANCE: [
+            { id: 'OHLC', label: '::OHLC (Candles + Bollinger + MACD + Depth)' }
+          ],
+          TOPOLOGY: [
+            { id: 'SANKEY', label: '::SANKEY (4-Stage Alluvial Ribbon Flow)' },
+            { id: 'FORCE',  label: '::FORCE (Interactive Spring Physics Graph)' }
+          ],
+          STATS: [
+            { id: 'RADAR',   label: '::RADAR (4 Violin KDEs + 8-Spoke Polar Radar)' },
+            { id: 'REGRESS', label: '::REGRESS (4 Violin KDEs + 120-Pt CI Regression)' }
+          ]
+        };
+
+        const COMPLETION_COMMANDS = [
+          '::OVERVIEW',
+          '::SURFACE3D',
+          '::SURFACE3D::SINC',
+          '::SURFACE3D::LOSS',
+          '::SURFACE3D::SADDLE',
+          '::SURFACE3D::TORUS',
+          '::SPECTRAL',
+          '::SPECTRAL::PULSAR',
+          '::SPECTRAL::LORENZ',
+          '::SPECTRAL::LISSAJOUS',
+          '::PULSAR',
+          '::LORENZ',
+          '::LISSAJOUS',
+          '::FINANCE',
+          '::TOPOLOGY',
+          '::TOPOLOGY::SANKEY',
+          '::TOPOLOGY::FORCE',
+          '::SANKEY',
+          '::FORCE',
+          '::STATS',
+          '::STATS::RADAR',
+          '::STATS::REGRESS',
+          '::THINK',
+          '::STOP',
+          '::SPEED 0.5',
+          '::SPEED 1',
+          '::SPEED 2',
+          '::SPEED 3',
+          '::SPEED 4',
+          '::SPEED 5',
+          '::COPY',
+          '::DOM',
+          '::CANVAS',
+          '::ORBIT',
+          '::CLEAR',
+          '::HELP'
+        ];
+
+        /* =================================================================
+         * 1. ENGINE STATE & DATASETS
+         * ================================================================= */
+        const app = {
+          ns: 'OVERVIEW',
+          sub: {
+            OVERVIEW: 'BENTO',
+            SURFACE3D: 'SINC',
+            SPECTRAL: 'PULSAR',
+            FINANCE: 'OHLC',
+            TOPOLOGY: 'SANKEY',
+            STATS: 'RADAR'
+          },
+          gridPreset: 'AUTO',
+          cellW: 9,
+          cellH: 18, // Strict 1:2 aspect ratio => exact 1:1 square Braille sub-pixels
+          cols: 120,
+          rows: 40,
+          dotW: 240,
+          dotH: 160,
+
+          domMode: false,
+
+          lifecycle: 'THINKING', // 'THINKING' | 'FILLING' | 'STANDBY' | 'WAKING'
+          speed: 1.0,
+          resolveMs: 280,
+          transStart: 0,
+          fillP: 0,
+          phase: 0,
+
+          // 3D Orbit Camera State (for SURFACE3D & LORENZ)
+          yaw: 0.68,
+          pitch: 0.48,
+          autoOrbit: true,
+          isDragging: false,
+          dragLastX: 0,
+          dragLastY: 0,
+          dragNodeIdx: -1,
+
+          // Mouse Sub-Pixel Pointer State
+          mouseDotX: -1,
+          mouseDotY: -1,
+          mouseInCanvas: false,
+
+          // Command History
+          history: ['::OVERVIEW'],
+          histIdx: -1
+        };
+
+        function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+        function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+        function lerp(a, b, t) { return a + (b - a) * t; }
+
+        // Deterministic PRNG for repeatable financial & statistical datasets
+        let rngSeed = 0x5A17E9;
+        function nextRand() {
+          rngSeed ^= rngSeed << 13;
+          rngSeed ^= rngSeed >>> 17;
+          rngSeed ^= rngSeed << 5;
+          return ((rngSeed >>> 0) % 100000) / 100000;
+        }
+        function nextGauss() {
+          const u1 = Math.max(1e-6, nextRand());
+          const u2 = nextRand();
+          return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+        }
+
+        // Precompute 64 Realistic Quantitative OHLCV Candles + SMA20 + Bollinger + MACD
+        const CANDLE_COUNT = 64;
+        const financeData = (function buildFinanceDataset() {
+          const arr = [];
+          let price = 142.5;
+          for (let i = 0; i < CANDLE_COUNT; i++) {
+            const drift = Math.sin(i * 0.16) * 1.15 + (nextRand() - 0.48) * 3.1;
+            const open = price;
+            const close = Math.max(85, open + drift);
+            const high = Math.max(open, close) + nextRand() * 2.6 + 0.35;
+            const low = Math.min(open, close) - nextRand() * 2.5 - 0.35;
+            const vol = Math.round(1400 + Math.abs(drift) * 620 + nextRand() * 800);
+            price = close;
+            arr.push({ open, high, low, close, vol, sma20: close, bbUp: close + 4, bbLo: close - 4, std: 2, macd: 0, sig: 0, hist: 0 });
+          }
+
+          let ema12 = arr[0].close;
+          let ema26 = arr[0].close;
+          let macdSig = 0;
+          for (let i = 0; i < CANDLE_COUNT; i++) {
+            const winStart = Math.max(0, i - 19);
+            const count = i - winStart + 1;
+            let sum = 0;
+            for (let j = winStart; j <= i; j++) sum += arr[j].close;
+            const mean = sum / count;
+            let sq = 0;
+            for (let j = winStart; j <= i; j++) {
+              const d = arr[j].close - mean;
+              sq += d * d;
+            }
+            const sd = Math.max(0.8, Math.sqrt(sq / count));
+            arr[i].sma20 = mean;
+            arr[i].std = sd;
+            arr[i].bbUp = mean + 2.0 * sd;
+            arr[i].bbLo = mean - 2.0 * sd;
+
+            ema12 = arr[i].close * (2 / 13) + ema12 * (11 / 13);
+            ema26 = arr[i].close * (2 / 27) + ema26 * (25 / 27);
+            const macdVal = ema12 - ema26;
+            macdSig = macdVal * (2 / 10) + macdSig * (8 / 10);
+            arr[i].macd = macdVal;
+            arr[i].sig = macdSig;
+            arr[i].hist = macdVal - macdSig;
+          }
+          return arr;
+        })();
+
+        // Precompute Lorenz Strange Attractor Ring Buffer (900 integrated points)
+        const LORENZ_LEN = 900;
+        const lorenzPts = (function initLorenz() {
+          const pts = [];
+          let lx = 0.1, ly = 0.0, lz = 0.0;
+          for (let i = 0; i < 200; i++) {
+            const dx = 10.0 * (ly - lx);
+            const dy = lx * (28.0 - lz) - ly;
+            const dz = lx * ly - (8.0 / 3.0) * lz;
+            lx += dx * 0.008; ly += dy * 0.008; lz += dz * 0.008;
+          }
+          for (let i = 0; i < LORENZ_LEN; i++) {
+            const dx = 10.0 * (ly - lx);
+            const dy = lx * (28.0 - lz) - ly;
+            const dz = lx * ly - (8.0 / 3.0) * lz;
+            lx += dx * 0.0075; ly += dy * 0.0075; lz += dz * 0.0075;
+            pts.push([lx, ly, lz]);
+          }
+          return pts;
+        })();
+
+        function stepLorenzBuffer(stepsCount) {
+          let last = lorenzPts[lorenzPts.length - 1];
+          let lx = last[0], ly = last[1], lz = last[2];
+          for (let s = 0; s < stepsCount; s++) {
+            const dx = 10.0 * (ly - lx);
+            const dy = lx * (28.0 - lz) - ly;
+            const dz = lx * ly - (8.0 / 3.0) * lz;
+            lx += dx * 0.0065;
+            ly += dy * 0.0065;
+            lz += dz * 0.0065;
+            lorenzPts.shift();
+            lorenzPts.push([lx, ly, lz]);
+          }
+        }
+
+        // Force-Directed Physics Network Nodes & Edges
+        const forceNodes = [
+          { id: 'NEXUS',   x: 0.50, y: 0.48, vx: 0, vy: 0, mass: 2.0 },
+          { id: 'INGRESS', x: 0.18, y: 0.30, vx: 0, vy: 0, mass: 1.1 },
+          { id: 'ROUTER',  x: 0.33, y: 0.24, vx: 0, vy: 0, mass: 1.2 },
+          { id: 'MOD-A',   x: 0.28, y: 0.72, vx: 0, vy: 0, mass: 1.0 },
+          { id: 'MOD-B',   x: 0.50, y: 0.80, vx: 0, vy: 0, mass: 1.0 },
+          { id: 'MOD-C',   x: 0.68, y: 0.24, vx: 0, vy: 0, mass: 1.0 },
+          { id: 'QUORUM',  x: 0.74, y: 0.64, vx: 0, vy: 0, mass: 1.4 },
+          { id: 'GOV-IR',  x: 0.86, y: 0.38, vx: 0, vy: 0, mass: 1.2 },
+          { id: 'LEDGER',  x: 0.87, y: 0.76, vx: 0, vy: 0, mass: 1.0 },
+          { id: 'SHARD-0', x: 0.14, y: 0.62, vx: 0, vy: 0, mass: 0.9 }
+        ];
+        const forceEdges = [
+          [1, 2], [2, 0], [1, 9], [9, 3], [3, 0], [4, 0],
+          [0, 5], [0, 6], [5, 7], [6, 7], [6, 8], [4, 6], [2, 5]
+        ];
+
+        // 120-Point Scatter & Least-Squares Linear Regression Dataset
+        const scatterStats = (function buildScatterDataset() {
+          const pts = [];
+          const n = 120;
+          let sumX = 0, sumY = 0;
+          for (let i = 0; i < n; i++) {
+            const sx = 0.06 + 0.88 * (i / (n - 1)) + nextGauss() * 0.025;
+            const cx = clamp(sx, 0.04, 0.96);
+            const cy = clamp(0.18 + 0.64 * cx + nextGauss() * 0.095, 0.05, 0.95);
+            pts.push({ x: cx, y: cy });
+            sumX += cx;
+            sumY += cy;
+          }
+          const meanX = sumX / n;
+          const meanY = sumY / n;
+          let sxx = 0, sxy = 0;
+          for (let i = 0; i < n; i++) {
+            const dx = pts[i].x - meanX;
+            sxx += dx * dx;
+            sxy += dx * (pts[i].y - meanY);
+          }
+          const slope = sxy / Math.max(1e-6, sxx);
+          const intercept = meanY - slope * meanX;
+          let sse = 0;
+          for (let i = 0; i < n; i++) {
+            const resid = pts[i].y - (intercept + slope * pts[i].x);
+            sse += resid * resid;
+          }
+          const se = Math.sqrt(sse / (n - 2));
+          return { pts, n, meanX, sxx, slope, intercept, se };
+        })();
+
+        // 4 Violin Distribution Profiles (Shard Latency KDE Samples)
+        const violinGroups = (function buildViolins() {
+          const specs = [
+            { name: 'SHARD-A', med: 0.36, q1: 0.26, q3: 0.47, lo: 0.11, hi: 0.68, skew: 0.0 },
+            { name: 'SHARD-B', med: 0.52, q1: 0.39, q3: 0.64, lo: 0.19, hi: 0.85, skew: 0.25 },
+            { name: 'QUORUM',  med: 0.31, q1: 0.24, q3: 0.39, lo: 0.12, hi: 0.54, skew: -0.1 },
+            { name: 'EDGE-GW', med: 0.61, q1: 0.46, q3: 0.74, lo: 0.22, hi: 0.92, skew: 0.3 }
+          ];
+          return specs;
+        })();
+
+        /* =================================================================
+         * 2. SUB-PIXEL `1:1` BRAILLE FRAMEBUFFER & DRAWING PRIMITIVES
+         * ================================================================= */
+        let dotLum = new Float32Array(240 * 160);
+        let cellText = new Array(120 * 40);
+        let cellTextLum = new Float32Array(120 * 40);
+
+        function allocateBuffers(cols, rows) {
+          app.cols = cols;
+          app.rows = rows;
+          app.dotW = cols * 2;
+          app.dotH = rows * 4;
+          const dLen = app.dotW * app.dotH;
+          const cLen = cols * rows;
+          if (dotLum.length !== dLen) dotLum = new Float32Array(dLen);
+          if (cellText.length !== cLen) {
+            cellText = new Array(cLen);
+            cellTextLum = new Float32Array(cLen);
+          }
+        }
+
+        function clearFrame() {
+          dotLum.fill(0);
+          cellText.fill('');
+          cellTextLum.fill(0);
+        }
+
+        function setDot(x, y, lum) {
+          const ix = Math.round(x);
+          const iy = Math.round(y);
+          if (ix < 0 || ix >= app.dotW || iy < 0 || iy >= app.dotH) return;
+          const idx = iy * app.dotW + ix;
+          if (lum > dotLum[idx]) dotLum[idx] = lum;
+        }
+
+        function writeDot(x, y, lum) {
+          const ix = Math.round(x);
+          const iy = Math.round(y);
+          if (ix < 0 || ix >= app.dotW || iy < 0 || iy >= app.dotH) return;
+          dotLum[iy * app.dotW + ix] = lum;
+        }
+
+        function clearDotRect(x0, y0, x1, y1) {
+          const sx = clamp(Math.floor(Math.min(x0, x1)), 0, app.dotW - 1);
+          const ex = clamp(Math.ceil(Math.max(x0, x1)), 0, app.dotW - 1);
+          const sy = clamp(Math.floor(Math.min(y0, y1)), 0, app.dotH - 1);
+          const ey = clamp(Math.ceil(Math.max(y0, y1)), 0, app.dotH - 1);
+          for (let py = sy; py <= ey; py++) {
+            const off = py * app.dotW;
+            for (let px = sx; px <= ex; px++) {
+              dotLum[off + px] = 0;
+            }
+          }
+        }
+
+        function fillBayer(x, y, level, lumOverride) {
+          const ix = Math.round(x);
+          const iy = Math.round(y);
+          if (ix < 0 || ix >= app.dotW || iy < 0 || iy >= app.dotH) return;
+          if (level <= 0.02) return;
+          const thresh = (BAYER4[((iy & 3) << 2) | (ix & 3)] + 0.5) / 16.0;
+          if (level > thresh) {
+            const outLum = lumOverride !== undefined ? lumOverride : clamp(0.28 + level * 0.68, 0.22, 0.96);
+            const idx = iy * app.dotW + ix;
+            if (outLum > dotLum[idx]) dotLum[idx] = outLum;
+          }
+        }
+
+        function drawLine(x0, y0, x1, y1, lum) {
+          let ix0 = Math.round(x0);
+          let iy0 = Math.round(y0);
+          const ix1 = Math.round(x1);
+          const iy1 = Math.round(y1);
+          const dx = Math.abs(ix1 - ix0);
+          const sx = ix0 < ix1 ? 1 : -1;
+          const dy = -Math.abs(iy1 - iy0);
+          const sy = iy0 < iy1 ? 1 : -1;
+          let err = dx + dy;
+          let guard = 0;
+          while (guard++ < 2048) {
+            setDot(ix0, iy0, lum);
+            if (ix0 === ix1 && iy0 === iy1) break;
+            const e2 = 2 * err;
+            if (e2 >= dy) { err += dy; ix0 += sx; }
+            if (e2 <= dx) { err += dx; iy0 += sy; }
+          }
+        }
+
+        function drawDashedLine(x0, y0, x1, y1, lum, period) {
+          let ix0 = Math.round(x0);
+          let iy0 = Math.round(y0);
+          const ix1 = Math.round(x1);
+          const iy1 = Math.round(y1);
+          const dx = Math.abs(ix1 - ix0);
+          const sx = ix0 < ix1 ? 1 : -1;
+          const dy = -Math.abs(iy1 - iy0);
+          const sy = iy0 < iy1 ? 1 : -1;
+          let err = dx + dy;
+          let step = 0;
+          const per = period || 4;
+          while (step < 2048) {
+            if ((step % per) < Math.ceil(per * 0.55)) setDot(ix0, iy0, lum);
+            if (ix0 === ix1 && iy0 === iy1) break;
+            const e2 = 2 * err;
+            if (e2 >= dy) { err += dy; ix0 += sx; }
+            if (e2 <= dx) { err += dx; iy0 += sy; }
+            step++;
+          }
+        }
+
+        function drawPolyline(points, lum) {
+          for (let i = 1; i < points.length; i++) {
+            drawLine(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1], lum);
+          }
+        }
+
+        function drawCubicRibbon(x0, y0Top, y0Bot, x1, y1Top, y1Bot, bayerLevel, edgeLum) {
+          const sx = Math.round(Math.min(x0, x1));
+          const ex = Math.round(Math.max(x0, x1));
+          const span = Math.max(1, ex - sx);
+          let prevTop = Math.round(y0Top);
+          let prevBot = Math.round(y0Bot);
+
+          for (let px = sx; px <= ex; px++) {
+            const t = clamp01((px - sx) / span);
+            // Smooth cubic Hermite S-curve
+            const s = t * t * (3 - 2 * t);
+            const curTop = Math.round(lerp(y0Top, y1Top, s));
+            const curBot = Math.round(lerp(y0Bot, y1Bot, s));
+            const hi = Math.min(curTop, curBot);
+            const lo = Math.max(curTop, curBot);
+
+            for (let py = hi + 1; py < lo; py++) {
+              fillBayer(px, py, bayerLevel);
+            }
+            drawLine(px - 1, prevTop, px, curTop, edgeLum || 0.92);
+            drawLine(px - 1, prevBot, px, curBot, edgeLum || 0.92);
+            prevTop = curTop;
+            prevBot = curBot;
+          }
+        }
+
+        function putStr(col, row, str, lum) {
+          if (!str || row < 0 || row >= app.rows) return;
+          const text = String(str);
+          const cLum = lum !== undefined ? lum : 1.0;
+          for (let i = 0; i < text.length; i++) {
+            const cx = col + i;
+            if (cx < 0 || cx >= app.cols) continue;
+            const cIdx = row * app.cols + cx;
+            cellText[cIdx] = text[i];
+            cellTextLum[cIdx] = cLum;
+          }
+        }
+
+        function drawCellFrame(col, row, wCells, hCells, title, borderLum) {
+          if (wCells < 3 || hCells < 3) return;
+          const bLum = borderLum !== undefined ? borderLum : 0.42;
+          const rEnd = row + hCells - 1;
+          const cEnd = col + wCells - 1;
+
+          putStr(col, row, '┌' + '─'.repeat(wCells - 2) + '┐', bLum);
+          for (let r = row + 1; r < rEnd; r++) {
+            putStr(col, r, '│', bLum);
+            putStr(cEnd, r, '│', bLum);
+          }
+          putStr(col, rEnd, '└' + '─'.repeat(wCells - 2) + '┘', bLum);
+
+          if (title && wCells > 6) {
+            const clean = (' ' + title + ' ').slice(0, wCells - 4);
+            putStr(col + 2, row, clean, 0.98);
+          }
+        }
+
+        /* =================================================================
+         * 3. SIX ISOLATED COMPLEX GRAPH VIEW FUNCTIONS (ZERO VAR COLLISIONS)
+         * ================================================================= */
+
+        // Helper: Evaluate 3D Surface Height z(u, v) in [-1..1]
+        function evalSurfaceZ(presetId, u, v, phase) {
+          if (presetId === 'LOSS') {
+            const w1 = -0.92 * Math.exp(-((u + 0.45) * (u + 0.45) + (v + 0.35) * (v + 0.35)) * 3.4);
+            const w2 = -0.76 * Math.exp(-((u - 0.48) * (u - 0.48) + (v - 0.42) * (v - 0.42)) * 4.2);
+            const ridge = 0.42 * Math.exp(-(u * u + v * v) * 6.5);
+            const bowl = 0.24 * (u * u + v * v);
+            const ripple = 0.07 * Math.sin(u * 6.0 - phase * 1.8) * Math.cos(v * 6.0);
+            return clamp(w1 + w2 + ridge + bowl + 0.35 + ripple, -1.0, 1.0);
+          }
+          if (presetId === 'SADDLE') {
+            const rotU = u * Math.cos(phase * 0.4) - v * Math.sin(phase * 0.4);
+            const rotV = u * Math.sin(phase * 0.4) + v * Math.cos(phase * 0.4);
+            return clamp(0.78 * (rotU * rotU - rotV * rotV), -1.0, 1.0);
+          }
+          if (presetId === 'TORUS') {
+            const r = Math.hypot(u, v);
+            const ang = Math.atan2(v, u);
+            const ring = Math.exp(-Math.pow((r - 0.58) / 0.24, 2));
+            const twist = Math.cos(3.0 * ang - phase * 1.6 + r * 4.0);
+            return clamp((ring * (0.65 + 0.35 * twist)) * 1.5 - 0.55, -1.0, 1.0);
+          }
+          // Default 'SINC': sin(r)/r Interference Wave
+          const rad = Math.hypot(u, v) * 8.8 + 0.0001;
+          const wave = Math.sin(rad - phase * 2.4) / (1.0 + rad * 0.34);
+          return clamp(wave * 1.15, -1.0, 1.0);
+        }
+
+        function project3DPoint(x, y, z, yaw, pitch, cx, cy, scale) {
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          const cosP = Math.cos(pitch);
+          const sinP = Math.sin(pitch);
+
+          const rx = x * cosY - y * sinY;
+          const ry = x * sinY + y * cosY;
+          const py = ry * sinP - z * cosP;
+          const depth = ry * cosP + z * sinP;
+          const persp = 1.0 / (1.0 + depth * 0.16);
+
+          return {
+            sx: cx + rx * scale * persp,
+            sy: cy + py * scale * persp,
+            depth: depth
+          };
+        }
+
+        // Reusable Mini/Full 3D Surface Plotter inside Dot Bounding Box
+        function plot3DSurfaceRegion(dX, dY, dW, dH, presetId, gridN, showFloor, showCube) {
+          const cx = dX + dW * 0.5;
+          const cy = dY + dH * (showFloor ? 0.47 : 0.52);
+          const scale = Math.min(dW, dH) * (showFloor ? 0.34 : 0.38);
+          const yaw = app.yaw;
+          const pitch = app.pitch;
+
+          // 1. Optional 3D Bounding Cube Frame & Projected Floor Contour Shadow (Z = -1.05)
+          if (showCube) {
+            const corners = [
+              [-1, -1, -1.05], [ 1, -1, -1.05], [ 1,  1, -1.05], [-1,  1, -1.05],
+              [-1, -1,  1.00], [ 1, -1,  1.00], [ 1,  1,  1.00], [-1,  1,  1.00]
+            ].map((c) => project3DPoint(c[0], c[1], c[2], yaw, pitch, cx, cy, scale));
+
+            const boxEdges = [[0,1],[1,2],[2,3],[3,0],[0,4],[1,5],[2,6],[3,7]];
+            for (let e = 0; e < boxEdges.length; e++) {
+              const p0 = corners[boxEdges[e][0]];
+              const p1 = corners[boxEdges[e][1]];
+              drawDashedLine(p0.sx, p0.sy, p1.sx, p1.sy, 0.28, 4);
+            }
+            // Crisp Cell Labels on X, Y, Z Cube Corners
+            putStr(clamp(Math.round(corners[1].sx / 2), 1, app.cols - 3), clamp(Math.round(corners[1].sy / 4), 1, app.rows - 2), 'X', 0.78);
+            putStr(clamp(Math.round(corners[2].sx / 2), 1, app.cols - 3), clamp(Math.round(corners[2].sy / 4), 1, app.rows - 2), 'Y', 0.78);
+            putStr(clamp(Math.round(corners[4].sx / 2), 1, app.cols - 3), clamp(Math.round(corners[4].sy / 4), 1, app.rows - 2), 'Z', 0.88);
+          }
+
+          if (showFloor) {
+            const cSteps = 26;
+            for (let i = 0; i <= cSteps; i++) {
+              const u = (i / cSteps) * 2 - 1;
+              for (let j = 0; j <= cSteps; j++) {
+                const v = (j / cSteps) * 2 - 1;
+                const zVal = evalSurfaceZ(presetId, u, v, app.phase);
+                // Iso-contour rings on floor Z = -1.05
+                const band = Math.abs(((zVal + 1.0) * 3.5) % 1.0 - 0.5);
+                if (band < 0.13) {
+                  const fp = project3DPoint(u, v, -1.05, yaw, pitch, cx, cy, scale);
+                  fillBayer(fp.sx, fp.sy, 0.45, 0.34);
+                }
+              }
+            }
+          }
+
+          // 2. Evaluate (gridN+1) x (gridN+1) Surface Mesh & Sort Quads Back-to-Front for Clean Horizon Occlusion
+          const n = gridN;
+          const verts = new Array((n + 1) * (n + 1));
+          for (let iu = 0; iu <= n; iu++) {
+            const u = (iu / n) * 2 - 1;
+            for (let iv = 0; iv <= n; iv++) {
+              const v = (iv / n) * 2 - 1;
+              const z = evalSurfaceZ(presetId, u, v, app.phase);
+              const pr = project3DPoint(u, v, z, yaw, pitch, cx, cy, scale);
+              verts[iu * (n + 1) + iv] = { sx: pr.sx, sy: pr.sy, depth: pr.depth, z: z };
+            }
+          }
+
+          const quads = [];
+          for (let iu = 0; iu < n; iu++) {
+            for (let iv = 0; iv < n; iv++) {
+              const a = verts[iu * (n + 1) + iv];
+              const b = verts[(iu + 1) * (n + 1) + iv];
+              const c = verts[(iu + 1) * (n + 1) + (iv + 1)];
+              const d = verts[iu * (n + 1) + (iv + 1)];
+              const avgDepth = (a.depth + b.depth + c.depth + d.depth) * 0.25;
+              const avgZ = (a.z + b.z + c.z + d.z) * 0.25;
+              const slope = Math.hypot(b.z - a.z, d.z - a.z) * (n * 0.35);
+              quads.push({ a, b, c, d, avgDepth, avgZ, slope });
+            }
+          }
+
+          // Sort back-to-front (largest depth to smallest depth)
+          quads.sort(function (q1, q2) { return q2.avgDepth - q1.avgDepth; });
+
+          for (let q = 0; q < quads.length; q++) {
+            const qd = quads[q];
+            const minX = Math.max(dX, Math.floor(Math.min(qd.a.sx, qd.b.sx, qd.c.sx, qd.d.sx)));
+            const maxX = Math.min(dX + dW - 1, Math.ceil(Math.max(qd.a.sx, qd.b.sx, qd.c.sx, qd.d.sx)));
+            const minY = Math.max(dY, Math.floor(Math.min(qd.a.sy, qd.b.sy, qd.c.sy, qd.d.sy)));
+            const maxY = Math.min(dY + dH - 1, Math.ceil(Math.max(qd.a.sy, qd.b.sy, qd.c.sy, qd.d.sy)));
+
+            // Subtle interior occlusion clear + Bayer slope/elevation halftone shading
+            const shadeLvl = clamp01(0.18 + (qd.avgZ + 1.0) * 0.28 + qd.slope * 0.22);
+            const midX = (minX + maxX) * 0.5;
+            const midY = (minY + maxY) * 0.5;
+            clearDotRect(minX + 1, minY + 1, maxX - 1, maxY - 1);
+            for (let py = minY + 1; py <= maxY - 1; py++) {
+              for (let px = minX + 1; px <= maxX - 1; px++) {
+                if (Math.abs(px - midX) + Math.abs(py - midY) <= (maxX - minX + maxY - minY) * 0.45) {
+                  fillBayer(px, py, shadeLvl, 0.52);
+                }
+              }
+            }
+
+            const wireLum = clamp(0.50 + (qd.avgZ + 1.0) * 0.25, 0.42, 1.0);
+            drawLine(qd.a.sx, qd.a.sy, qd.b.sx, qd.b.sy, wireLum);
+            drawLine(qd.a.sx, qd.a.sy, qd.d.sx, qd.d.sy, wireLum);
+            if (q > quads.length - n * 2) {
+              drawLine(qd.b.sx, qd.b.sy, qd.c.sx, qd.c.sy, wireLum);
+              drawLine(qd.d.sx, qd.d.sy, qd.c.sx, qd.c.sy, wireLum);
+            }
+          }
+        }
+
+        // Helper: Pulsar Horizon Joyplot Region
+        function plotPulsarRegion(dX, dY, dW, dH, ridgeCount) {
+          const topPad = 6;
+          const botPad = 4;
+          const usableH = Math.max(16, dH - topPad - botPad);
+          const stepY = usableH / Math.max(1, ridgeCount);
+          const ampMax = Math.min(26, stepY * 3.8);
+
+          // Draw back-to-front (top ridge to bottom ridge) using clearDotRect below each ridge for authentic Joyplot occlusion!
+          for (let r = 0; r < ridgeCount; r++) {
+            const rNorm = r / Math.max(1, ridgeCount - 1);
+            const baseY = Math.round(dY + topPad + r * stepY + ampMax * 0.55);
+            let prevX = dX;
+            let prevY = baseY;
+
+            for (let px = dX; px < dX + dW; px++) {
+              const u = ((px - dX) / Math.max(1, dW - 1)) * 2 - 1;
+              const env1 = Math.exp(-Math.pow((u + 0.14 * Math.sin(r * 0.45 + app.phase * 0.9)) / 0.20, 2));
+              const env2 = 0.62 * Math.exp(-Math.pow((u - 0.24 * Math.cos(r * 0.35 - app.phase * 0.7)) / 0.14, 2));
+              const carrier = 0.55 + 0.45 * Math.cos(u * 20.0 - app.phase * 3.4 + r * 0.85);
+              const noise = 0.08 * Math.sin(u * 43.0 + r * 3.1 + app.phase * 2.0);
+              const signal = clamp01((env1 + env2) * carrier + noise * (1 - Math.abs(u) * 0.5));
+              const curY = Math.round(baseY - signal * ampMax);
+
+              // Horizon mask: erase background ridges underneath curY down to baseY + 2
+              clearDotRect(px, curY + 1, px, Math.min(dY + dH - 1, baseY + 2));
+
+              // Subtle Bayer fill right under the crest
+              for (let fy = curY + 1; fy <= Math.min(baseY, curY + 5); fy++) {
+                fillBayer(px, fy, signal * 0.65, 0.48);
+              }
+
+              const ridgeLum = clamp(0.46 + rNorm * 0.54, 0.45, 1.0);
+              if (px > dX) drawLine(prevX, prevY, px, curY, ridgeLum);
+              else setDot(px, curY, ridgeLum);
+
+              prevX = px;
+              prevY = curY;
+            }
+          }
+        }
+
+        // Helper: Mini/Full OHLC Candlesticks + Bayer Bollinger Band Region
+        function plotCandlesRegion(dX, dY, dW, dH, countToDraw, hudRow) {
+          const n = Math.min(CANDLE_COUNT, countToDraw);
+          const startIdx = CANDLE_COUNT - n;
+          let minP = Infinity;
+          let maxP = -Infinity;
+
+          for (let i = startIdx; i < CANDLE_COUNT; i++) {
+            const cd = financeData[i];
+            if (cd.low < minP) minP = cd.low;
+            if (cd.bbLo < minP) minP = cd.bbLo;
+            if (cd.high > maxP) maxP = cd.high;
+            if (cd.bbUp > maxP) maxP = cd.bbUp;
+          }
+          const padP = (maxP - minP) * 0.08 || 1;
+          minP -= padP;
+          maxP += padP;
+
+          function priceToY(pVal) {
+            return dY + dH - 2 - ((pVal - minP) / (maxP - minP)) * (dH - 4);
+          }
+
+          const stride = dW / n;
+
+          // 1. Bollinger Band Bayer Halftone Envelope + Upper/Lower Curves + SMA20
+          let prevUpX = -1, prevUpY = -1, prevLoY = -1, prevSmaY = -1;
+          for (let k = 0; k < n; k++) {
+            const cd = financeData[startIdx + k];
+            const cx = Math.round(dX + (k + 0.5) * stride);
+            const yUp = Math.round(priceToY(cd.bbUp));
+            const yLo = Math.round(priceToY(cd.bbLo));
+            const ySma = Math.round(priceToY(cd.sma20));
+
+            const spanX = Math.max(1, Math.floor(stride * 0.5));
+            for (let bx = cx - spanX; bx <= cx + spanX; bx++) {
+              for (let by = yUp; by <= yLo; by++) {
+                fillBayer(bx, by, 0.19, 0.30);
+              }
+            }
+
+            if (prevUpX !== -1) {
+              drawDashedLine(prevUpX, prevUpY, cx, yUp, 0.46, 3);
+              drawDashedLine(prevUpX, prevLoY, cx, yLo, 0.46, 3);
+              drawLine(prevUpX, prevSmaY, cx, ySma, 0.72);
+            }
+            prevUpX = cx;
+            prevUpY = yUp;
+            prevLoY = yLo;
+            prevSmaY = ySma;
+          }
+
+          // 2. Sub-Pixel High/Low Wicks & 3-Dot Bull/Bear Candle Bodies
+          let hoverCandle = financeData[CANDLE_COUNT - 1];
+          let hoverX = -1;
+
+          for (let k = 0; k < n; k++) {
+            const idx = startIdx + k;
+            const cd = financeData[idx];
+            // Live tick micro-pulse on the final active candle while THINKING
+            const liveOffset = (idx === CANDLE_COUNT - 1) ? Math.sin(app.phase * 3.8) * 1.35 * (1 - app.fillP) : 0;
+            const closeVal = cd.close + liveOffset;
+            const highVal = Math.max(cd.high, closeVal);
+            const lowVal = Math.min(cd.low, closeVal);
+
+            const cx = Math.round(dX + (k + 0.5) * stride);
+            const yHigh = Math.round(priceToY(highVal));
+            const yLow  = Math.round(priceToY(lowVal));
+            const yOpen = Math.round(priceToY(cd.open));
+            const yClose= Math.round(priceToY(closeVal));
+
+            const bull = closeVal >= cd.open;
+            const topY = Math.min(yOpen, yClose);
+            const botY = Math.max(yOpen, yClose);
+
+            // 1-dot high/low wick
+            drawLine(cx, yHigh, cx, yLow, bull ? 0.90 : 0.48);
+
+            // 3-dot wide candle body
+            const halfW = stride >= 3.2 ? 1 : 0;
+            for (let by = topY; by <= Math.max(topY + 1, botY); by++) {
+              for (let bx = cx - halfW; bx <= cx + halfW; bx++) {
+                if (bull) {
+                  writeDot(bx, by, 1.0); // Solid #FFFFFF `⣿` Bull Candle
+                } else {
+                  const isEdge = (by === topY || by === botY || bx === cx - halfW || bx === cx + halfW);
+                  writeDot(bx, by, isEdge ? 0.58 : 0.14); // Hollow/Dimmed Bear Candle
+                }
+              }
+            }
+
+            if (app.mouseInCanvas && Math.abs(app.mouseDotX - cx) <= stride * 0.55 && app.mouseDotY >= dY && app.mouseDotY <= dY + dH + 40) {
+              hoverCandle = { open: cd.open, high: highVal, low: lowVal, close: closeVal, vol: cd.vol, std: cd.std };
+              hoverX = cx;
+            }
+          }
+
+          if (hoverX !== -1) {
+            drawDashedLine(hoverX, dY, hoverX, dY + dH - 1, 0.65, 3);
+          }
+
+          if (hudRow >= 0) {
+            const hStr = `O:${hoverCandle.open.toFixed(2)}  H:${hoverCandle.high.toFixed(2)}  L:${hoverCandle.low.toFixed(2)}  C:${hoverCandle.close.toFixed(2)}  VOL:${hoverCandle.vol}  2σ:±${(hoverCandle.std * 2).toFixed(2)}`;
+            putStr(2, hudRow, hStr, 0.96);
+          }
+
+          return { minP, maxP, hoverX };
+        }
+
+        // Helper: Polar Multi-Axis Radar Region
+        function plotPolarRadarRegion(dX, dY, dW, dH, spokeCount) {
+          const cx = dX + dW * 0.5;
+          const cy = dY + dH * 0.52;
+          const maxR = Math.min(dW, dH) * 0.39;
+          const labels = ['LAT', 'TPUT', 'QUOR', 'VRAM', 'DIFF', 'AUTH', 'MESH', 'TAIL'];
+
+          // Concentric Web Polygons (33%, 66%, 100%)
+          const rings = [0.34, 0.67, 1.0];
+          for (let r = 0; r < rings.length; r++) {
+            const rad = maxR * rings[r];
+            for (let s = 0; s < spokeCount; s++) {
+              const a0 = (s / spokeCount) * Math.PI * 2 - Math.PI * 0.5;
+              const a1 = ((s + 1) / spokeCount) * Math.PI * 2 - Math.PI * 0.5;
+              drawDashedLine(
+                cx + Math.cos(a0) * rad, cy + Math.sin(a0) * rad,
+                cx + Math.cos(a1) * rad, cy + Math.sin(a1) * rad,
+                0.28, 3
+              );
+            }
+          }
+
+          // Spokes + Cell Axis Labels
+          const baseVals = [0.78, 0.66, 0.88, 0.72, 0.84, 0.76, 0.69, 0.74];
+          const candVals = [0.92, 0.89, 0.97, 0.81, 0.95, 0.90, 0.86, 0.88];
+          const candPoly = [];
+          const basePoly = [];
+
+          for (let s = 0; s < spokeCount; s++) {
+            const ang = (s / spokeCount) * Math.PI * 2 - Math.PI * 0.5;
+            const ex = cx + Math.cos(ang) * maxR;
+            const ey = cy + Math.sin(ang) * maxR;
+            drawDashedLine(cx, cy, ex, ey, 0.28, 4);
+
+            const pulse = 0.04 * Math.sin(app.phase * 2.4 + s) * (1 - app.fillP);
+            const rB = maxR * baseVals[s % baseVals.length];
+            const rC = maxR * clamp01(candVals[s % candVals.length] + pulse);
+            basePoly.push([cx + Math.cos(ang) * rB, cy + Math.sin(ang) * rB]);
+            candPoly.push([cx + Math.cos(ang) * rC, cy + Math.sin(ang) * rC]);
+
+            const lx = Math.round((cx + Math.cos(ang) * (maxR + 7)) / 2) - 1;
+            const ly = Math.round((cy + Math.sin(ang) * (maxR + 6)) / 4);
+            putStr(clamp(lx, 1, app.cols - 5), clamp(ly, 1, app.rows - 2), labels[s % labels.length], 0.82);
+          }
+
+          // Point-in-Polygon Bayer Halftone Fill for Candidate Polygon
+          const minX = Math.max(dX, Math.floor(cx - maxR));
+          const maxX = Math.min(dX + dW - 1, Math.ceil(cx + maxR));
+          const minY = Math.max(dY, Math.floor(cy - maxR));
+          const maxY = Math.min(dY + dH - 1, Math.ceil(cy + maxR));
+
+          for (let py = minY; py <= maxY; py++) {
+            for (let px = minX; px <= maxX; px++) {
+              let inside = false;
+              for (let i = 0, j = candPoly.length - 1; i < candPoly.length; j = i++) {
+                const xi = candPoly[i][0], yi = candPoly[i][1];
+                const xj = candPoly[j][0], yj = candPoly[j][1];
+                const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-6) + xi);
+                if (intersect) inside = !inside;
+              }
+              if (inside) fillBayer(px, py, 0.28, 0.44);
+            }
+          }
+
+          // Close & Stroke Both Polygons
+          basePoly.push(basePoly[0]);
+          candPoly.push(candPoly[0]);
+          for (let i = 1; i < basePoly.length; i++) {
+            drawDashedLine(basePoly[i - 1][0], basePoly[i - 1][1], basePoly[i][0], basePoly[i][1], 0.56, 3);
+          }
+          drawPolyline(candPoly, 1.0);
+        }
+
+        /* -----------------------------------------------------------------
+         * VIEW 1: `renderOverview()` — 4-Quadrant Complex Graph Bento
+         * ----------------------------------------------------------------- */
+        function renderOverview() {
+          const halfC = Math.floor(app.cols / 2);
+          const rightC = app.cols - halfC;
+          const halfR = Math.floor(app.rows / 2);
+          const botR = app.rows - halfR;
+
+          // Quadrant 1 (Top-Left): 3D Rotating Sinc Wave Mesh
+          drawCellFrame(0, 0, halfC, halfR, '01 // 3D SINC INTERFERENCE MESH', 0.42);
+          plot3DSurfaceRegion(4, 5, (halfC - 4) * 2, (halfR - 2) * 4, 'SINC', 14, false, false);
+
+          // Quadrant 2 (Top-Right): OHLC Candlesticks + Bayer Bollinger Band
+          drawCellFrame(halfC, 0, rightC, halfR, '02 // OHLC + BAYER BOLLINGER (2σ)', 0.42);
+          plotCandlesRegion((halfC + 2) * 2, 6, (rightC - 4) * 2, (halfR - 3) * 4, Math.min(32, Math.floor((rightC - 4) * 0.65)), -1);
+
+          // Quadrant 3 (Bottom-Left): Stacked Horizon Ridge Plot (Pulsar Joyplot)
+          drawCellFrame(0, halfR, halfC, botR, '03 // PULSAR HORIZON JOYPLOT', 0.42);
+          plotPulsarRegion(4, (halfR + 1) * 4 + 2, (halfC - 4) * 2, (botR - 2) * 4 - 4, 12);
+
+          // Quadrant 4 (Bottom-Right): 6-Axis Governance Polar Radar
+          drawCellFrame(halfC, halfR, rightC, botR, '04 // 6-AXIS GOVERNANCE RADAR', 0.42);
+          plotPolarRadarRegion((halfC + 2) * 2, (halfR + 1) * 4, (rightC - 4) * 2, (botR - 2) * 4, 6);
+        }
+
+        /* -----------------------------------------------------------------
+         * VIEW 2: `renderSurface3D()` — Interactive 3D Parametric Surface
+         * ----------------------------------------------------------------- */
+        function renderSurface3D() {
+          const preset = app.sub.SURFACE3D;
+          drawCellFrame(0, 0, app.cols, app.rows, `JAI::TERMINAL::SURFACE3D::${preset} [DRAG MOUSE TO ORBIT 3D]`, 0.45);
+          putStr(2, 1, `YAW:${(app.yaw * 57.2958).toFixed(1)}°  PITCH:${(app.pitch * 57.2958).toFixed(1)}°  ORBIT:${app.autoOrbit ? 'AUTO' : 'MANUAL'}  MESH:22×22 + Z=-1 CONTOUR`, 0.78);
+          plot3DSurfaceRegion(6, 10, app.dotW - 12, app.dotH - 16, preset, 22, true, true);
+          putStr(2, app.rows - 2, 'BAYER 4×4 SLOPE HALFTONE + BACK-TO-FRONT QUAD OCCLUSION + FLOOR ISO-CONTOURS', 0.58);
+        }
+
+        /* -----------------------------------------------------------------
+         * VIEW 3: `renderSpectral()` — Pulsar Joyplot, Lorenz 3D, Lissajous
+         * ----------------------------------------------------------------- */
+        function renderSpectral() {
+          const mode = app.sub.SPECTRAL;
+          drawCellFrame(0, 0, app.cols, app.rows, `JAI::TERMINAL::SPECTRAL::${mode}`, 0.45);
+
+          if (mode === 'PULSAR') {
+            putStr(2, 1, 'PSR B1919+21 // 22 HORIZON-OCCLUDED RADIO DISPERSION RIDGES (80.0 .. 420.0 MHz)', 0.80);
+            plotPulsarRegion(10, 10, app.dotW - 20, app.dotH - 18, 22);
+            putStr(2, app.rows - 2, '-40ms ─────────────────────────── PULSE PHASE 0.0 ─────────────────────────── +40ms', 0.58);
+            return;
+          }
+
+          if (mode === 'LORENZ') {
+            putStr(2, 1, 'LORENZ STRANGE ATTRACTOR (σ=10, ρ=28, β=8/3) — DRAG TO ORBIT 3D + MARGINAL PLANES', 0.80);
+            const mainW = Math.floor(app.dotW * 0.68);
+            const cx = 6 + mainW * 0.5;
+            const cy = app.dotH * 0.54;
+            const sc = Math.min(mainW, app.dotH) * 0.38;
+
+            for (let i = 1; i < lorenzPts.length; i++) {
+              const p0 = lorenzPts[i - 1];
+              const p1 = lorenzPts[i];
+              const pr0 = project3DPoint(p0[0] / 24, p0[1] / 24, (p0[2] - 25) / 24, app.yaw, app.pitch, cx, cy, sc);
+              const pr1 = project3DPoint(p1[0] / 24, p1[1] / 24, (p1[2] - 25) / 24, app.yaw, app.pitch, cx, cy, sc);
+              const ageLum = clamp(0.18 + Math.pow(i / lorenzPts.length, 1.5) * 0.82, 0.18, 1.0);
+              drawLine(pr0.sx, pr0.sy, pr1.sx, pr1.sy, ageLum);
+            }
+
+            // Right Side X/Z and Y/Z Marginal Phase Projections
+            const sideCol = Math.floor(app.cols * 0.70);
+            const sideW = app.cols - sideCol - 2;
+            const halfH = Math.floor((app.rows - 4) / 2);
+            drawCellFrame(sideCol, 2, sideW, halfH, 'X-Z PROJECTION', 0.35);
+            drawCellFrame(sideCol, 2 + halfH, sideW, app.rows - 3 - halfH, 'Y-Z PROJECTION', 0.35);
+
+            const sDotX = (sideCol + 1) * 2;
+            const sDotW = (sideW - 2) * 2;
+            const sDotH = (halfH - 2) * 4;
+
+            for (let i = 1; i < lorenzPts.length; i += 2) {
+              const pt = lorenzPts[i];
+              const x1 = sDotX + ((pt[0] + 24) / 48) * sDotW;
+              const z1 = 12 + (1 - pt[2] / 52) * sDotH;
+              setDot(x1, z1, 0.72);
+
+              const y2 = sDotX + ((pt[1] + 28) / 56) * sDotW;
+              const z2 = (3 + halfH) * 4 + (1 - pt[2] / 52) * sDotH;
+              setDot(y2, z2, 0.72);
+            }
+            return;
+          }
+
+          // LISSAJOUS Harmonic Phase Matrix + FFT Spectrum Bars
+          putStr(2, 1, 'HARMONIC LISSAJOUS PHASE-SPACE OSCILLOSCOPE (3:2 · 5:4 · 7:4) + 32-BIN FFT SPECTRUM', 0.80);
+          const topDotH = Math.floor(app.dotH * 0.56);
+          const ratios = [[3, 2, '3:2'], [5, 4, '5:4'], [7, 4, '7:4']];
+          const slotW = Math.floor((app.dotW - 16) / 3);
+
+          for (let k = 0; k < 3; k++) {
+            const rx0 = 8 + k * slotW;
+            const rcx = rx0 + slotW * 0.5;
+            const rcy = 10 + topDotH * 0.48;
+            const rad = Math.min(slotW, topDotH) * 0.38;
+            const fx = ratios[k][0], fy = ratios[k][1];
+            let prevLx = -1, prevLy = -1;
+            for (let s = 0; s <= 220; s++) {
+              const t = (s / 220) * Math.PI * 2;
+              const lx = rcx + Math.sin(fx * t + app.phase * 1.4) * rad;
+              const ly = rcy + Math.sin(fy * t) * rad;
+              if (prevLx !== -1) drawLine(prevLx, prevLy, lx, ly, 0.92);
+              prevLx = lx; prevLy = ly;
+            }
+            putStr(Math.round(rcx / 2) - 2, Math.round((10 + topDotH) / 4), `ω=${ratios[k][2]}`, 0.84);
+          }
+
+          // Bottom 32-Bin Sub-Pixel FFT Harmonic Spectrum
+          const fftY0 = topDotH + 16;
+          const fftH = app.dotH - fftY0 - 8;
+          const bins = 32;
+          const bStep = Math.floor((app.dotW - 20) / bins);
+          for (let b = 0; b < bins; b++) {
+            const bNorm = b / bins;
+            const harm = Math.exp(-Math.pow((b - 4) / 2.2, 2)) + 0.78 * Math.exp(-Math.pow((b - 11) / 2.6, 2)) + 0.52 * Math.exp(-Math.pow((b - 21) / 3.4, 2));
+            const jit = 0.14 * Math.sin(app.phase * 4.0 + b * 0.9) * (1 - app.fillP);
+            const amp = clamp01(harm * 0.85 + 0.12 + jit);
+            const barH = Math.round(amp * fftH);
+            const bx0 = 10 + b * bStep;
+            for (let py = fftY0 + fftH - barH; py < fftY0 + fftH; py++) {
+              for (let px = bx0; px < bx0 + Math.max(2, bStep - 2); px++) {
+                fillBayer(px, py, 0.45 + (1 - bNorm) * 0.5, 0.86);
+              }
+            }
+          }
+        }
+
+        /* -----------------------------------------------------------------
+         * VIEW 4: `renderFinance()` — OHLC + Bollinger + MACD + Depth Book
+         * ----------------------------------------------------------------- */
+        function renderFinance() {
+          const topRows = Math.floor(app.rows * 0.64);
+          const botRows = app.rows - topRows;
+          const splitCol = Math.floor(app.cols * 0.54);
+
+          drawCellFrame(0, 0, app.cols, topRows, 'JAI::TERMINAL::FINANCE // OHLC CANDLESTICKS + SMA20 + BAYER BOLLINGER (2σ)', 0.45);
+          const candleMeta = plotCandlesRegion(6, 10, app.dotW - 22, (topRows - 3) * 4 - 4, Math.min(58, Math.floor((app.cols - 12) * 0.6)), 1);
+
+          // Right-Edge Price Axis Labels
+          putStr(app.cols - 8, 2, candleMeta.maxP.toFixed(1), 0.72);
+          putStr(app.cols - 8, Math.floor(topRows / 2), ((candleMeta.maxP + candleMeta.minP) * 0.5).toFixed(1), 0.72);
+          putStr(app.cols - 8, topRows - 2, candleMeta.minP.toFixed(1), 0.72);
+
+          // Bottom-Left: Zero-Centered MACD Diverging Histogram + Signal Curves
+          drawCellFrame(0, topRows, splitCol, botRows, 'MACD (12,26,9) HISTOGRAM', 0.40);
+          const mDotX = 6;
+          const mDotY = (topRows + 1) * 4 + 2;
+          const mDotW = (splitCol - 3) * 2;
+          const mDotH = (botRows - 2) * 4 - 4;
+          const zeroY = Math.round(mDotY + mDotH * 0.5);
+          drawDashedLine(mDotX, zeroY, mDotX + mDotW, zeroY, 0.35, 3);
+
+          const mCount = 44;
+          const mStart = CANDLE_COUNT - mCount;
+          let maxM = 0.5;
+          for (let i = mStart; i < CANDLE_COUNT; i++) {
+            maxM = Math.max(maxM, Math.abs(financeData[i].macd), Math.abs(financeData[i].sig), Math.abs(financeData[i].hist) * 1.4);
+          }
+          const mStride = mDotW / mCount;
+          let pMx = -1, pMy = -1, pSy = -1;
+          for (let k = 0; k < mCount; k++) {
+            const d = financeData[mStart + k];
+            const cx = Math.round(mDotX + (k + 0.5) * mStride);
+            const hY = Math.round(zeroY - (d.hist / maxM) * (mDotH * 0.44));
+            const y0 = Math.min(zeroY, hY), y1 = Math.max(zeroY, hY);
+            for (let py = y0; py <= y1; py++) {
+              writeDot(cx, py, d.hist >= 0 ? 0.85 : 0.42);
+            }
+            const my = Math.round(zeroY - (d.macd / maxM) * (mDotH * 0.44));
+            const sy = Math.round(zeroY - (d.sig / maxM) * (mDotH * 0.44));
+            if (pMx !== -1) {
+              drawLine(pMx, pMy, cx, my, 1.0);
+              drawDashedLine(pMx, pSy, cx, sy, 0.56, 3);
+            }
+            pMx = cx; pMy = my; pSy = sy;
+          }
+
+          // Bottom-Right: Cumulative Bid/Ask Order-Book Depth Mountain Chart
+          drawCellFrame(splitCol, topRows, app.cols - splitCol, botRows, 'CUMULATIVE BID / ASK DEPTH BOOK', 0.40);
+          const obX = (splitCol + 1) * 2 + 2;
+          const obY = (topRows + 1) * 4 + 2;
+          const obW = (app.cols - splitCol - 3) * 2;
+          const obH = (botRows - 2) * 4 - 4;
+          const midObX = Math.round(obX + obW * 0.5);
+          const botObY = obY + obH - 1;
+
+          drawDashedLine(midObX, obY, midObX, botObY, 0.40, 3);
+
+          // Left Bid Mountain + Right Ask Mountain
+          let prevBidY = botObY;
+          for (let px = midObX - 2; px >= obX; px--) {
+            const dist = (midObX - px) / Math.max(1, obW * 0.5);
+            const stepped = Math.floor(dist * 9) / 9;
+            const depth = clamp01(Math.pow(dist, 0.72) * 0.75 + stepped * 0.22);
+            const curY = Math.round(botObY - depth * (obH - 2));
+            drawLine(px + 1, prevBidY, px, curY, 0.96);
+            for (let fy = curY + 1; fy <= botObY; fy++) fillBayer(px, fy, 0.45, 0.56);
+            prevBidY = curY;
+          }
+
+          let prevAskY = botObY;
+          for (let px = midObX + 2; px < obX + obW; px++) {
+            const dist = (px - midObX) / Math.max(1, obW * 0.5);
+            const stepped = Math.floor(dist * 8) / 8;
+            const depth = clamp01(Math.pow(dist, 0.76) * 0.72 + stepped * 0.25);
+            const curY = Math.round(botObY - depth * (obH - 2));
+            drawLine(px - 1, prevAskY, px, curY, 0.74);
+            for (let fy = curY + 1; fy <= botObY; fy++) fillBayer(px, fy, 0.25, 0.38);
+            prevAskY = curY;
+          }
+        }
+
+        /* -----------------------------------------------------------------
+         * VIEW 5: `renderTopology()` — Sankey Alluvial Flow & Force Physics
+         * ----------------------------------------------------------------- */
+        function renderTopology() {
+          const mode = app.sub.TOPOLOGY;
+          drawCellFrame(0, 0, app.cols, app.rows, `JAI::TERMINAL::TOPOLOGY::${mode}`, 0.45);
+
+          if (mode === 'SANKEY') {
+            putStr(2, 1, '4-STAGE ALLUVIAL TOKEN & COMPUTE ROUTING (BAYER HALFTONE S-CURVE RIBBONS)', 0.80);
+
+            const stageX = [
+              14,
+              Math.round(app.dotW * 0.34),
+              Math.round(app.dotW * 0.66),
+              app.dotW - 18
+            ];
+            const topY = 18;
+            const availH = app.dotH - 30;
+
+            const stages = [
+              [{ name: 'CLI-STREAM', h: 0.54 }, { name: 'API-BATCH', h: 0.36 }],
+              [{ name: 'RTR-ALPHA',  h: 0.44 }, { name: 'RTR-BETA',  h: 0.44 }],
+              [{ name: 'MOD-45D',    h: 0.30 }, { name: 'MOD-CORE',  h: 0.34 }, { name: 'MOD-GOV', h: 0.24 }],
+              [{ name: 'VERIFIED',   h: 0.74 }, { name: 'QUARANTINE',h: 0.14 }]
+            ];
+
+            // Compute node vertical intervals per stage
+            const nodeBoxes = stages.map(function (stList, sIdx) {
+              const gap = (availH * 0.10) / Math.max(1, stList.length - 1 || 1);
+              let cursor = topY;
+              return stList.map(function (nd) {
+                const nh = Math.round(nd.h * availH * 0.88);
+                const box = { name: nd.name, x: stageX[sIdx], y0: cursor, y1: cursor + nh, outCur: cursor, inCur: cursor };
+                cursor += nh + gap;
+                return box;
+              });
+            });
+
+            // Flow Links: [stageIdx, srcIdx, dstIdx, fracOfAvailH, bayerDensity]
+            const flows = [
+              [0, 0, 0, 0.32, 0.55], [0, 0, 1, 0.16, 0.30],
+              [0, 1, 0, 0.08, 0.25], [0, 1, 1, 0.24, 0.45],
+              [1, 0, 0, 0.22, 0.58], [1, 0, 1, 0.18, 0.35],
+              [1, 1, 1, 0.14, 0.45], [1, 1, 2, 0.22, 0.28],
+              [2, 0, 0, 0.26, 0.60], [2, 1, 0, 0.28, 0.42],
+              [2, 1, 1, 0.04, 0.22], [2, 2, 0, 0.14, 0.34], [2, 2, 1, 0.08, 0.25]
+            ];
+
+            for (let f = 0; f < flows.length; f++) {
+              const fl = flows[f];
+              const src = nodeBoxes[fl[0]][fl[1]];
+              const dst = nodeBoxes[fl[0] + 1][fl[2]];
+              const thick = Math.max(3, Math.round(fl[3] * availH * 0.88));
+
+              const sy0 = src.outCur;
+              const sy1 = Math.min(src.y1, sy0 + thick);
+              src.outCur = sy1;
+
+              const dy0 = dst.inCur;
+              const dy1 = Math.min(dst.y1, dy0 + thick);
+              dst.inCur = dy1;
+
+              drawCubicRibbon(src.x + 4, sy0, sy1, dst.x - 4, dy0, dy1, fl[4], 0.84);
+
+              // Animated `:::` signal packet gliding along ribbon centerline while THINKING
+              if (app.fillP < 0.99) {
+                const pT = ((app.phase * 0.55 + f * 0.19) % 1 + 1) % 1;
+                const pS = pT * pT * (3 - 2 * pT);
+                const px = Math.round(lerp(src.x + 4, dst.x - 4, pT));
+                const py = Math.round(lerp((sy0 + sy1) * 0.5, (dy0 + dy1) * 0.5, pS));
+                for (let dx = -1; dx <= 1; dx++) {
+                  for (let dy = -1; dy <= 1; dy++) writeDot(px + dx, py + dy, 1.0);
+                }
+              }
+            }
+
+            // Solid Vertical Stage Pillars + Crisp Cell Labels
+            for (let s = 0; s < nodeBoxes.length; s++) {
+              for (let n = 0; n < nodeBoxes[s].length; n++) {
+                const nb = nodeBoxes[s][n];
+                for (let py = nb.y0; py <= nb.y1; py++) {
+                  for (let px = nb.x - 3; px <= nb.x + 3; px++) writeDot(px, py, 1.0);
+                }
+                const lblCol = s < 3 ? Math.round((nb.x + 6) / 2) : Math.round((nb.x - 6) / 2) - nb.name.length;
+                const lblRow = clamp(Math.round(((nb.y0 + nb.y1) * 0.5) / 4), 2, app.rows - 3);
+                putStr(clamp(lblCol, 2, app.cols - nb.name.length - 2), lblRow, nb.name, 0.96);
+              }
+            }
+            return;
+          }
+
+          // `::FORCE` Interactive Spring-Physics Network Graph (Drag Any Node!)
+          putStr(2, 1, 'SPRING-PHYSICS TOPOLOGY GRAPH — DRAG ANY NODE WITH MOUSE · CURVED BEZIER ::: PACKETS', 0.80);
+
+          // Step lightweight Hooke + Coulomb physics
+          for (let i = 0; i < forceNodes.length; i++) {
+            for (let j = i + 1; j < forceNodes.length; j++) {
+              const dx = forceNodes[j].x - forceNodes[i].x;
+              const dy = forceNodes[j].y - forceNodes[i].y;
+              const d2 = Math.max(0.002, dx * dx + dy * dy);
+              const rep = 0.00028 / d2;
+              forceNodes[i].vx -= dx * rep;
+              forceNodes[i].vy -= dy * rep;
+              forceNodes[j].vx += dx * rep;
+              forceNodes[j].vy += dy * rep;
+            }
+          }
+          for (let e = 0; e < forceEdges.length; e++) {
+            const a = forceNodes[forceEdges[e][0]];
+            const b = forceNodes[forceEdges[e][1]];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy) || 0.01;
+            const force = (dist - 0.24) * 0.018;
+            const fx = (dx / dist) * force;
+            const fy = (dy / dist) * force;
+            a.vx += fx; a.vy += fy;
+            b.vx -= fx; b.vy -= fy;
+          }
+          for (let i = 0; i < forceNodes.length; i++) {
+            if (i === app.dragNodeIdx) {
+              forceNodes[i].vx = 0;
+              forceNodes[i].vy = 0;
+              continue;
+            }
+            forceNodes[i].vx = (forceNodes[i].vx + (0.5 - forceNodes[i].x) * 0.0012) * 0.84;
+            forceNodes[i].vy = (forceNodes[i].vy + (0.52 - forceNodes[i].y) * 0.0012) * 0.84;
+            forceNodes[i].x = clamp(forceNodes[i].x + forceNodes[i].vx, 0.08, 0.92);
+            forceNodes[i].y = clamp(forceNodes[i].y + forceNodes[i].vy, 0.14, 0.88);
+          }
+
+          // Draw Curved Quadratic Bezier Edges + Traveling Braille Packets
+          for (let e = 0; e < forceEdges.length; e++) {
+            const nA = forceNodes[forceEdges[e][0]];
+            const nB = forceNodes[forceEdges[e][1]];
+            const x0 = nA.x * app.dotW, y0 = nA.y * app.dotH;
+            const x2 = nB.x * app.dotW, y2 = nB.y * app.dotH;
+            const mx = (x0 + x2) * 0.5 - (y2 - y0) * 0.14;
+            const my = (y0 + y2) * 0.5 + (x2 - x0) * 0.14;
+
+            let pxPrev = x0, pyPrev = y0;
+            for (let s = 1; s <= 24; s++) {
+              const t = s / 24;
+              const it = 1 - t;
+              const qx = it * it * x0 + 2 * it * t * mx + t * t * x2;
+              const qy = it * it * y0 + 2 * it * t * my + t * t * y2;
+              drawLine(pxPrev, pyPrev, qx, qy, 0.48);
+              pxPrev = qx; pyPrev = qy;
+            }
+
+            if (app.fillP < 0.99) {
+              const pt = ((app.phase * 0.75 + e * 0.23) % 1 + 1) % 1;
+              const ipt = 1 - pt;
+              const kx = ipt * ipt * x0 + 2 * ipt * pt * mx + pt * pt * x2;
+              const ky = ipt * ipt * y0 + 2 * ipt * pt * my + pt * pt * y2;
+              writeDot(kx, ky, 1.0);
+              writeDot(kx + 1, ky, 1.0);
+              writeDot(kx, ky + 1, 1.0);
+            }
+          }
+
+          // Draw Circular Sub-Pixel Node Rings + Crisp Labels
+          for (let i = 0; i < forceNodes.length; i++) {
+            const nd = forceNodes[i];
+            const nx = Math.round(nd.x * app.dotW);
+            const ny = Math.round(nd.y * app.dotH);
+            const rad = i === 0 ? 7 : 5;
+            clearDotRect(nx - rad, ny - rad, nx + rad, ny + rad);
+            for (let a = 0; a < 24; a++) {
+              const ang0 = (a / 24) * Math.PI * 2;
+              const ang1 = ((a + 1) / 24) * Math.PI * 2;
+              drawLine(
+                nx + Math.cos(ang0) * rad, ny + Math.sin(ang0) * rad,
+                nx + Math.cos(ang1) * rad, ny + Math.sin(ang1) * rad,
+                1.0
+              );
+            }
+            const cCol = clamp(Math.round(nx / 2) - Math.floor(nd.id.length / 2), 2, app.cols - nd.id.length - 2);
+            const cRow = clamp(Math.round((ny - rad - 3) / 4), 2, app.rows - 3);
+            putStr(cCol, cRow, nd.id, 1.0);
+          }
+        }
+
+        /* -----------------------------------------------------------------
+         * VIEW 6: `renderStats()` — Violin KDEs + Radar / CI Regression
+         * ----------------------------------------------------------------- */
+        function renderStats() {
+          const rightMode = app.sub.STATS;
+          const leftCols = Math.floor(app.cols * 0.50);
+          const rightCols = app.cols - leftCols;
+
+          // Left Pane: 4 Mirrored Violin KDE + Internal IQR Box Plots
+          drawCellFrame(0, 0, leftCols, app.rows, 'JAI::STATS // MIRRORED VIOLIN KDE + IQR', 0.45);
+          const vTopY = 14;
+          const vBotY = app.dotH - 14;
+          const vSpanH = vBotY - vTopY;
+          const slotW = ((leftCols - 4) * 2) / 4;
+
+          for (let g = 0; g < 4; g++) {
+            const vg = violinGroups[g];
+            const cx = Math.round(6 + (g + 0.5) * slotW);
+            const halfMaxW = Math.max(4, Math.floor(slotW * 0.38));
+
+            for (let py = vTopY; py <= vBotY; py++) {
+              const val = 1.0 - (py - vTopY) / vSpanH;
+              if (val < vg.lo || val > vg.hi) continue;
+              const z1 = (val - vg.med) / 0.14;
+              const z2 = (val - (vg.med + vg.skew * 0.4)) / 0.10;
+              const kde = clamp01(0.72 * Math.exp(-0.5 * z1 * z1) + 0.38 * Math.exp(-0.5 * z2 * z2));
+              const w = Math.round(kde * halfMaxW);
+
+              for (let dx = -w; dx <= w; dx++) {
+                fillBayer(cx + dx, py, 0.30 + kde * 0.45, 0.52);
+              }
+              setDot(cx - w, py, 0.90);
+              setDot(cx + w, py, 0.90);
+            }
+
+            // Whisker Line + IQR Box + Bright Median Dot
+            const yLo = Math.round(vBotY - vg.lo * vSpanH);
+            const yHi = Math.round(vBotY - vg.hi * vSpanH);
+            const yQ1 = Math.round(vBotY - vg.q1 * vSpanH);
+            const yQ3 = Math.round(vBotY - vg.q3 * vSpanH);
+            const yMed = Math.round(vBotY - vg.med * vSpanH);
+
+            drawLine(cx, yHi, cx, yLo, 0.78);
+            drawLine(cx - 2, yHi, cx + 2, yHi, 0.78);
+            drawLine(cx - 2, yLo, cx + 2, yLo, 0.78);
+
+            for (let py = yQ3; py <= yQ1; py++) {
+              writeDot(cx - 1, py, 0.95);
+              writeDot(cx, py, 0.20);
+              writeDot(cx + 1, py, 0.95);
+            }
+            for (let dx = -2; dx <= 2; dx++) {
+              writeDot(cx + dx, yMed, 1.0);
+              writeDot(cx + dx, yMed - 1, 1.0);
+            }
+
+            const lblCol = clamp(Math.round(cx / 2) - Math.floor(vg.name.length / 2), 2, leftCols - vg.name.length - 1);
+            putStr(lblCol, app.rows - 2, vg.name, 0.88);
+          }
+
+          // Right Pane: Toggleable 8-Spoke Polar Radar vs 120-Point Scatter + 95% CI Regression
+          if (rightMode === 'RADAR') {
+            drawCellFrame(leftCols, 0, rightCols, app.rows, '8-SPOKE POLAR RADAR (BASELINE vs CANDIDATE)', 0.45);
+            plotPolarRadarRegion((leftCols + 2) * 2, 10, (rightCols - 4) * 2, app.dotH - 18, 8);
+            putStr(leftCols + 2, app.rows - 2, 'SOLID + BAYER: CANDIDATE v4  │  DASHED: BASELINE', 0.68);
+          } else {
+            drawCellFrame(leftCols, 0, rightCols, app.rows, '120-PT SCATTER + OLS REGRESSION & 95% CI', 0.45);
+            const rx0 = (leftCols + 2) * 2 + 2;
+            const ry0 = 12;
+            const rw = (rightCols - 4) * 2 - 4;
+            const rh = app.dotH - 24;
+
+            // Axes
+            drawLine(rx0, ry0, rx0, ry0 + rh, 0.45);
+            drawLine(rx0, ry0 + rh, rx0 + rw, ry0 + rh, 0.45);
+
+            // 95% Confidence Interval Hyperbolic Envelope + Least-Squares Line
+            let prevX = -1, prevFitY = -1, prevUpY = -1, prevLoY = -1;
+            for (let s = 0; s <= 40; s++) {
+              const xv = s / 40;
+              const yHat = scatterStats.intercept + scatterStats.slope * xv;
+              const ci = 2.6 * scatterStats.se * Math.sqrt(1 / scatterStats.n + Math.pow(xv - scatterStats.meanX, 2) / scatterStats.sxx);
+
+              const px = Math.round(rx0 + xv * rw);
+              const pyFit = Math.round(ry0 + rh - clamp01(yHat) * rh);
+              const pyUp  = Math.round(ry0 + rh - clamp01(yHat + ci * 2.2) * rh);
+              const pyLo  = Math.round(ry0 + rh - clamp01(yHat - ci * 2.2) * rh);
+
+              for (let fy = pyUp; fy <= pyLo; fy++) fillBayer(px, fy, 0.24, 0.36);
+
+              if (prevX !== -1) {
+                drawDashedLine(prevX, prevUpY, px, pyUp, 0.56, 3);
+                drawDashedLine(prevX, prevLoY, px, pyLo, 0.56, 3);
+                drawLine(prevX, prevFitY, px, pyFit, 1.0);
+              }
+              prevX = px; prevFitY = pyFit; prevUpY = pyUp; prevLoY = pyLo;
+            }
+
+            // 120 Sub-Pixel Scatter Observations
+            for (let i = 0; i < scatterStats.pts.length; i++) {
+              const pt = scatterStats.pts[i];
+              const px = Math.round(rx0 + pt.x * rw);
+              const py = Math.round(ry0 + rh - pt.y * rh);
+              writeDot(px, py, 0.96);
+            }
+
+            putStr(leftCols + 2, app.rows - 2, `OLS: y = ${scatterStats.slope.toFixed(2)}x + ${scatterStats.intercept.toFixed(2)}  (SE=${scatterStats.se.toFixed(3)}, n=120)`, 0.78);
+          }
+        }
+
+        /* =================================================================
+         * 4. DUAL OUTPUT RENDERERS (60FPS CANVAS & <PRE> UNICODE BRAILLE)
+         * ================================================================= */
+        const canvas = document.getElementById('brailleCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        const preWrap = document.getElementById('braillePreWrap');
+        const preEl = document.getElementById('braillePre');
+        const domProbe = document.getElementById('domFontProbe');
+
+        function buildUnicodeFrameString() {
+          const lines = new Array(app.rows);
+          for (let r = 0; r < app.rows; r++) {
+            let rowStr = '';
+            const py0 = r * 4;
+            const cRowOff = r * app.cols;
+
+            for (let c = 0; c < app.cols; c++) {
+              const txt = cellText[cRowOff + c];
+              if (txt) {
+                rowStr += txt;
+                continue;
+              }
+              const px0 = c * 2;
+              let mask = 0;
+              for (let dy = 0; dy < 4; dy++) {
+                const dOff = (py0 + dy) * app.dotW + px0;
+                if (dotLum[dOff] > 0.12) mask |= BRAILLE_BITS[dy][0];
+                if (dotLum[dOff + 1] > 0.12) mask |= BRAILLE_BITS[dy][1];
+              }
+              rowStr += String.fromCodePoint(0x2800 + mask);
+            }
+            lines[r] = rowStr;
+          }
+          return lines.join('\n');
+        }
+
+        function paintHiDPICanvas() {
+          const dpr = window.devicePixelRatio || 1;
+          const cw = app.cellW;
+          const ch = app.cellH;
+          const logW = app.cols * cw;
+          const logH = app.rows * ch;
+
+          if (canvas.width !== Math.round(logW * dpr) || canvas.height !== Math.round(logH * dpr)) {
+            canvas.width = Math.round(logW * dpr);
+            canvas.height = Math.round(logH * dpr);
+            canvas.style.width = logW + 'px';
+            canvas.style.height = logH + 'px';
+          }
+
+          ctx.save();
+          ctx.scale(dpr, dpr);
+
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, logW, logH);
+
+          // Sub-Pixel 1:1 Braille Micro-LED Dots (skip cells occupied by crisp ASCII labels/borders)
+          const pitch = cw * 0.5; // Exact 1:1 square pitch because ch === cw * 2!
+          const dotSize = Math.max(1.5, pitch * 0.72);
+          const pad = (pitch - dotSize) * 0.5;
+
+          for (let r = 0; r < app.rows; r++) {
+            const cOff = r * app.cols;
+            const py0 = r * 4;
+            for (let c = 0; c < app.cols; c++) {
+              if (cellText[cOff + c]) continue;
+              const px0 = c * 2;
+              for (let dy = 0; dy < 4; dy++) {
+                const dRow = (py0 + dy) * app.dotW + px0;
+                for (let dx = 0; dx < 2; dx++) {
+                  const lum = dotLum[dRow + dx];
+                  if (lum <= 0.04) continue;
+                  const v = Math.round(clamp01(lum) * 255);
+                  ctx.fillStyle = `rgb(${v},${v},${v})`;
+                  ctx.fillRect((px0 + dx) * pitch + pad, (py0 + dy) * pitch + pad, dotSize, dotSize);
+                }
+              }
+            }
+          }
+
+          // Crisp Cell-Aligned ASCII Text & Box Borders (`┌─┐│└─┘`)
+          ctx.font = '600 13px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          for (let r = 0; r < app.rows; r++) {
+            const cOff = r * app.cols;
+            const cy = r * ch + ch * 0.52;
+            for (let c = 0; c < app.cols; c++) {
+              const chTxt = cellText[cOff + c];
+              if (!chTxt) continue;
+              const v = Math.round(clamp01(cellTextLum[cOff + c]) * 255);
+              ctx.fillStyle = `rgb(${v},${v},${v})`;
+              ctx.fillText(chTxt, c * cw + cw * 0.5, cy);
+            }
+          }
+
+          ctx.restore();
+        }
+
+        function paintLiveUnicodeDom() {
+          domProbe.style.fontSize = '13px';
+          const mW = (domProbe.getBoundingClientRect().width / 32) || 7.8;
+          preEl.style.fontSize = '13px';
+          preEl.style.lineHeight = (mW * 2.0).toFixed(2) + 'px';
+          preEl.textContent = buildUnicodeFrameString();
+        }
+
+        // Header `10×4` Sub-Pixel `:::` Status Indicator
+        const hdrCanvas = document.getElementById('headerColonCanvas');
+        const hdrCtx = hdrCanvas.getContext('2d');
+
+        function paintHeaderColon() {
+          const w = hdrCanvas.width;
+          const h = hdrCanvas.height;
+          hdrCtx.fillStyle = '#000000';
+          hdrCtx.fillRect(0, 0, w, h);
+
+          const sx = w / 10;
+          const sy = h / 4;
+          hdrCtx.fillStyle = '#262630';
+          for (let gy = 0; gy < 4; gy++) {
+            for (let gx = 0; gx < 10; gx++) {
+              hdrCtx.fillRect((gx + 0.5) * sx - 0.5, (gy + 0.5) * sy - 0.5, 1, 1);
+            }
+          }
+
+          const homes = [
+            { hx: 2.0, hy: 1.0, dx: -1.7, dy: -0.85 },
+            { hx: 4.5, hy: 1.0, dx:  0.0, dy: -0.90 },
+            { hx: 7.0, hy: 1.0, dx:  1.7, dy: -0.85 },
+            { hx: 2.0, hy: 2.2, dx: -1.7, dy:  0.85 },
+            { hx: 4.5, hy: 2.2, dx:  0.0, dy:  0.90 },
+            { hx: 7.0, hy: 2.2, dx:  1.7, dy:  0.85 }
+          ];
+
+          hdrCtx.fillStyle = '#FFFFFF';
+          for (let i = 0; i < 6; i++) {
+            const p = homes[i];
+            const wave = (0.5 - 0.5 * Math.cos(app.phase * 3.6 - (i % 3) * 0.95)) * (1 - app.fillP);
+            const px = (p.hx + p.dx * wave + 0.5) * sx;
+            const py = (p.hy + p.dy * wave + 0.4) * sy;
+            hdrCtx.beginPath();
+            hdrCtx.arc(px, py, 1.7, 0, Math.PI * 2);
+            hdrCtx.fill();
+          }
+        }
+
+        /* =================================================================
+         * 5. STDOUT LOGGER, SUB-PRESET BAR & COMMAND EXECUTION
+         * ================================================================= */
+        const stdoutEl = document.getElementById('stdoutLog');
+
+        function logStdout(prefix, msg) {
+          const d = new Date();
+          const ts = [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (v) { return String(v).padStart(2, '0'); }).join(':');
+          const row = document.createElement('div');
+          row.className = 'truncate';
+          row.innerHTML = `<span style="color:#62626E">${ts}</span> <span style="color:#FFFFFF;font-weight:700">${prefix}</span> <span style="color:#A1A1AA"></span>`;
+          row.lastChild.textContent = msg;
+          stdoutEl.appendChild(row);
+          while (stdoutEl.children.length > 40) stdoutEl.removeChild(stdoutEl.firstChild);
+          stdoutEl.scrollTop = stdoutEl.scrollHeight;
+        }
+
+        function showCopyToast(msg) {
+          const toast = document.getElementById('copyToast');
+          document.getElementById('copyToastMsg').textContent = msg;
+          toast.style.display = 'flex';
+          clearTimeout(showCopyToast._t);
+          showCopyToast._t = setTimeout(function () { toast.style.display = 'none'; }, 1900);
+        }
+
+        function copyUnicodeToClipboard() {
+          const text = buildUnicodeFrameString();
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand('copy');
+            showCopyToast(`Copied ${app.cols}×${app.rows} Unicode Braille Graph`);
+            logStdout('200', `[::COPY] Copied ${app.cols}×${app.rows} UTF-8 Braille frame (${text.length} chars) to clipboard`);
+          } catch (err) {
+            logStdout('WARN', '[::COPY] Clipboard restricted — switch to ::DOM to drag-select text');
+          }
+          document.body.removeChild(ta);
+        }
+
+        function rebuildSubPresetBar() {
+          const wrap = document.getElementById('subPresetContainer');
+          wrap.innerHTML = '';
+
+          const label = document.createElement('span');
+          label.style.color = 'var(--dim)';
+          label.textContent = 'PRESET:';
+          wrap.appendChild(label);
+
+          const items = SUB_MODES[app.ns] || [];
+          items.forEach(function (item) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'jai-pill px-2 py-0.5' + (app.sub[app.ns] === item.id ? ' is-active' : '');
+            btn.textContent = item.label;
+            btn.addEventListener('click', function () {
+              app.sub[app.ns] = item.id;
+              syncChromeUI();
+              logStdout('200', `[JAI::TERMINAL::${app.ns}::${item.id}] Activated sub-preset`);
+            });
+            wrap.appendChild(btn);
+          });
+
+          if (app.ns === 'SURFACE3D' || (app.ns === 'SPECTRAL' && app.sub.SPECTRAL === 'LORENZ')) {
+            const orbBtn = document.createElement('button');
+            orbBtn.type = 'button';
+            orbBtn.className = 'jai-pill px-2 py-0.5 ml-1' + (app.autoOrbit ? ' is-active' : '');
+            orbBtn.textContent = app.autoOrbit ? 'Auto-Orbit: ON' : 'Auto-Orbit: OFF';
+            orbBtn.addEventListener('click', function () {
+              app.autoOrbit = !app.autoOrbit;
+              syncChromeUI();
+              logStdout('200', `[::ORBIT] 3D Auto-Orbit ${app.autoOrbit ? 'ENABLED' : 'PAUSED'}`);
+            });
+            wrap.appendChild(orbBtn);
+          }
+        }
+
+        function recalibrateGrid() {
+          const stage = document.getElementById('viewportStage');
+          app.cellW = 9;
+          app.cellH = 18;
+
+          let cols = 120;
+          let rows = 40;
+          if (app.gridPreset === 'AUTO') {
+            const rect = stage.getBoundingClientRect();
+            cols = clamp(Math.floor((rect.width - 22) / app.cellW), 76, 176);
+            rows = clamp(Math.floor((rect.height - 20) / app.cellH), 26, 54);
+          } else {
+            const parts = app.gridPreset.split('x');
+            cols = parseInt(parts[0], 10) || 120;
+            rows = parseInt(parts[1], 10) || 40;
+          }
+          allocateBuffers(cols, rows);
+          document.getElementById('gridTelemetryLabel').textContent =
+            `${app.cols}×${app.rows} CELLS · ${app.dotW}×${app.dotH} DOTS (1:1)`;
+        }
+
+        function syncChromeUI() {
+          const subId = app.sub[app.ns];
+          const fullTitle = app.ns === 'OVERVIEW' || app.ns === 'FINANCE'
+            ? `JAI::TERMINAL::${app.ns}`
+            : `JAI::TERMINAL::${app.ns}::${subId}`;
+          document.getElementById('activeNsTitle').textContent = fullTitle;
+
+          document.querySelectorAll('.ns-tab').forEach(function (b) {
+            b.classList.toggle('is-active', b.dataset.ns === app.ns);
+          });
+
+          document.querySelectorAll('.grid-btn').forEach(function (b) {
+            b.classList.toggle('is-active', b.dataset.grid === app.gridPreset);
+          });
+
+          const isThink = app.lifecycle === 'THINKING' || app.lifecycle === 'WAKING';
+          document.getElementById('btnThinking').classList.toggle('is-active', isThink);
+          document.getElementById('btnStopFill').classList.toggle('is-active', !isThink);
+          document.getElementById('selectSpeed').value = app.speed.toFixed(1);
+
+          const modeBtn = document.getElementById('btnModeToggle');
+          modeBtn.textContent = app.domMode ? 'Mode: <pre> Unicode' : 'Mode: Canvas 60fps';
+          modeBtn.classList.toggle('is-active', app.domMode);
+
+          canvas.classList.toggle('hidden', app.domMode);
+          preWrap.classList.toggle('hidden', !app.domMode);
+
+          rebuildSubPresetBar();
+        }
+
+        function setThinkingState() {
+          if (app.lifecycle !== 'THINKING' && app.lifecycle !== 'WAKING') {
+            app.lifecycle = app.fillP <= 0.01 ? 'THINKING' : 'WAKING';
+            app.transStart = performance.now();
+          }
+          syncChromeUI();
+        }
+
+        function setStopFillState() {
+          if (app.lifecycle !== 'STANDBY' && app.lifecycle !== 'FILLING') {
+            app.lifecycle = 'FILLING';
+            app.transStart = performance.now();
+          }
+          syncChromeUI();
+        }
+
+        function executeCommand(rawInput) {
+          const raw = String(rawInput || '').trim();
+          if (!raw) return;
+
+          if (app.history[app.history.length - 1] !== raw) app.history.push(raw);
+          app.histIdx = -1;
+
+          logStdout('❯', raw);
+
+          const norm = raw.toUpperCase()
+            .replace(/^\/+/, '')
+            .replace(/^JAI::TERMINAL::/, '')
+            .replace(/^JAI::/, '')
+            .replace(/^::/, '')
+            .trim();
+
+          const tokens = norm.split(/\s+/);
+          const pathSegs = tokens[0].split('::').filter(Boolean);
+          const head = pathSegs[0] || '';
+          const subArg = pathSegs[1] || tokens[1] || '';
+
+          if (head === 'OVERVIEW' || head === 'BENTO') {
+            app.ns = 'OVERVIEW';
+            syncChromeUI();
+            logStdout('200', `[JAI::TERMINAL::OVERVIEW] Mounted 4-Quadrant Complex Graph Bento (${app.dotW}×${app.dotH} dots)`);
+            return;
+          }
+          if (head === 'SURFACE3D' || head === 'SINC' || head === 'LOSS' || head === 'SADDLE' || head === 'TORUS') {
+            app.ns = 'SURFACE3D';
+            const targetSub = head === 'SURFACE3D' ? subArg : head;
+            if (['SINC', 'LOSS', 'SADDLE', 'TORUS'].includes(targetSub)) app.sub.SURFACE3D = targetSub;
+            syncChromeUI();
+            logStdout('200', `[JAI::TERMINAL::SURFACE3D::${app.sub.SURFACE3D}] Mounted 3D parametric mesh & floor contours`);
+            return;
+          }
+          if (head === 'SPECTRAL' || head === 'PULSAR' || head === 'LORENZ' || head === 'LISSAJOUS') {
+            app.ns = 'SPECTRAL';
+            const targetSub = head === 'SPECTRAL' ? subArg : head;
+            if (['PULSAR', 'LORENZ', 'LISSAJOUS'].includes(targetSub)) app.sub.SPECTRAL = targetSub;
+            syncChromeUI();
+            logStdout('200', `[JAI::TERMINAL::SPECTRAL::${app.sub.SPECTRAL}] Mounted spectral telemetry view`);
+            return;
+          }
+          if (head === 'FINANCE' || head === 'OHLC' || head === 'CANDLES') {
+            app.ns = 'FINANCE';
+            syncChromeUI();
+            logStdout('200', '[JAI::TERMINAL::FINANCE] Mounted OHLC candlesticks, Bayer Bollinger, MACD & Depth Book');
+            return;
+          }
+          if (head === 'TOPOLOGY' || head === 'SANKEY' || head === 'FORCE') {
+            app.ns = 'TOPOLOGY';
+            const targetSub = head === 'TOPOLOGY' ? subArg : head;
+            if (['SANKEY', 'FORCE'].includes(targetSub)) app.sub.TOPOLOGY = targetSub;
+            syncChromeUI();
+            logStdout('200', `[JAI::TERMINAL::TOPOLOGY::${app.sub.TOPOLOGY}] Mounted topological flow graph`);
+            return;
+          }
+          if (head === 'STATS' || head === 'RADAR' || head === 'REGRESS' || head === 'VIOLIN') {
+            app.ns = 'STATS';
+            const targetSub = head === 'STATS' ? subArg : head;
+            if (['RADAR', 'REGRESS'].includes(targetSub)) app.sub.STATS = targetSub;
+            syncChromeUI();
+            logStdout('200', `[JAI::TERMINAL::STATS::${app.sub.STATS}] Mounted Violin KDEs + ${app.sub.STATS}`);
+            return;
+          }
+          if (head === 'THINK' || head === 'START') {
+            setThinkingState();
+            logStdout('200', `[::THINK] Probabilistic motion active @ ${app.speed.toFixed(1)}×`);
+            return;
+          }
+          if (head === 'STOP' || head === 'FILL' || head === 'STANDBY') {
+            setStopFillState();
+            logStdout('200', '[::STOP] 280ms quintic Animate-to-Fill deterministic lock');
+            return;
+          }
+          if (head === 'SPEED') {
+            const sv = clamp(parseFloat(String(subArg || '2').replace('X', '')) || 2.0, 0.5, 5.0);
+            app.speed = sv;
+            syncChromeUI();
+            logStdout('200', `[::SPEED] Velocity multiplier set to ${sv.toFixed(1)}×`);
+            return;
+          }
+          if (head === 'COPY') {
+            copyUnicodeToClipboard();
+            return;
+          }
+          if (head === 'DOM' || head === 'PRE' || head === 'CANVAS') {
+            app.domMode = head === 'CANVAS' ? false : !app.domMode;
+            syncChromeUI();
+            logStdout('200', `[::MODE] Switched output to ${app.domMode ? '<pre> Drag-Selectable Unicode Braille' : 'HiDPI Canvas 60fps'}`);
+            return;
+          }
+          if (head === 'ORBIT') {
+            app.autoOrbit = !app.autoOrbit;
+            syncChromeUI();
+            logStdout('200', `[::ORBIT] 3D Auto-Orbit ${app.autoOrbit ? 'ON' : 'OFF'}`);
+            return;
+          }
+          if (head === 'CLEAR') {
+            stdoutEl.innerHTML = '';
+            logStdout('200', '[JAI::STDOUT] Console cleared.');
+            return;
+          }
+          if (head === 'HELP') {
+            logStdout('200', 'SURFACES: ::OVERVIEW | ::SURFACE3D::LOSS | ::PULSAR | ::LORENZ | ::FINANCE | ::SANKEY | ::FORCE | ::STATS');
+            return;
+          }
+
+          logStdout('200', `[JAI::ROUTER] Evaluated "${raw}" on ::${app.ns} (${app.dotW}×${app.dotH} sub-pixels · 0 syntax errors)`);
+        }
+
+        /* =================================================================
+         * 6. CLEAN EVENT BINDINGS (ZERO GLOBAL KEY HIJACKING!)
+         * ================================================================= */
+        const cmdInput = document.getElementById('cmdInput');
+        const sendBtn = document.getElementById('sendBtn');
+
+        function submitPrompt() {
+          const val = cmdInput.value.trim();
+          if (val) {
+            executeCommand(val);
+          } else {
+            logStdout('200', `[JAI::TERMINAL::${app.ns}] Ready — Type ::LORENZ, ::SANKEY, ::SURFACE3D::LOSS, ::FINANCE, or ::COPY`);
+          }
+          cmdInput.value = '';
+          cmdInput.focus();
+        }
+
+        sendBtn.addEventListener('click', function () {
+          submitPrompt();
+        });
+
+        // Keyboard listener ONLY on #cmdInput (Enter, Up/Down history, Tab completion)
+        cmdInput.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submitPrompt();
+            return;
+          }
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const cur = cmdInput.value.trim().toUpperCase();
+            if (!cur) {
+              cmdInput.value = '::SURFACE3D::LOSS';
+              return;
+            }
+            const q = cur.startsWith('::') ? cur : '::' + cur.replace(/^\/+/, '');
+            const match = COMPLETION_COMMANDS.find(function (c) { return c.startsWith(q) && c !== q; });
+            if (match) cmdInput.value = match;
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            if (app.history.length > 0) {
+              e.preventDefault();
+              if (app.histIdx === -1) app.histIdx = app.history.length - 1;
+              else app.histIdx = Math.max(0, app.histIdx - 1);
+              cmdInput.value = app.history[app.histIdx];
+            }
+            return;
+          }
+          if (e.key === 'ArrowDown') {
+            if (app.histIdx !== -1) {
+              e.preventDefault();
+              app.histIdx++;
+              if (app.histIdx >= app.history.length) {
+                app.histIdx = -1;
+                cmdInput.value = '';
+              } else {
+                cmdInput.value = app.history[app.histIdx];
+              }
+            }
+          }
+        });
+
+        // Top Namespace Tabs
+        document.querySelectorAll('.ns-tab').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            executeCommand('::' + btn.dataset.ns);
+          });
+        });
+
+        // Grid Resolution Buttons
+        document.querySelectorAll('.grid-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            app.gridPreset = btn.dataset.grid;
+            recalibrateGrid();
+            syncChromeUI();
+            logStdout('200', `[::GRID] Resized Braille framebuffer to ${app.cols}×${app.rows} cells (${app.dotW}×${app.dotH} sub-pixels)`);
+          });
+        });
+
+        // Quick Command Chips
+        document.querySelectorAll('.quick-chip').forEach(function (chip) {
+          chip.addEventListener('click', function () {
+            executeCommand(chip.dataset.cmd);
+          });
+        });
+
+        // Header Lifecycle, Speed, Copy & Mode Controls
+        document.getElementById('btnThinking').addEventListener('click', function () { executeCommand('::THINK'); });
+        document.getElementById('btnStopFill').addEventListener('click', function () { executeCommand('::STOP'); });
+        document.getElementById('selectSpeed').addEventListener('change', function (e) {
+          app.speed = parseFloat(e.target.value) || 1.0;
+          logStdout('200', `[::SPEED] Multiplier set to ${app.speed.toFixed(1)}×`);
+        });
+        document.getElementById('btnCopyUnicode').addEventListener('click', copyUnicodeToClipboard);
+        document.getElementById('btnModeToggle').addEventListener('click', function () { executeCommand('::DOM'); });
+
+        // Interactive Mouse Drag (3D Orbit & Force Graph Node Dragging) + Finance Crosshair
+        function pointerToDots(e) {
+          const r = canvas.getBoundingClientRect();
+          const px = ((e.clientX - r.left) / Math.max(1, r.width)) * app.dotW;
+          const py = ((e.clientY - r.top) / Math.max(1, r.height)) * app.dotH;
+          return { dx: px, dy: py };
+        }
+
+        canvas.addEventListener('mousedown', function (e) {
+          const pt = pointerToDots(e);
+          app.isDragging = true;
+          app.dragLastX = e.clientX;
+          app.dragLastY = e.clientY;
+          app.dragNodeIdx = -1;
+
+          if (app.ns === 'TOPOLOGY' && app.sub.TOPOLOGY === 'FORCE') {
+            let bestDist = 18;
+            for (let i = 0; i < forceNodes.length; i++) {
+              const d = Math.hypot(forceNodes[i].x * app.dotW - pt.dx, forceNodes[i].y * app.dotH - pt.dy);
+              if (d < bestDist) {
+                bestDist = d;
+                app.dragNodeIdx = i;
+              }
+            }
+          }
+        });
+
+        canvas.addEventListener('mousemove', function (e) {
+          const pt = pointerToDots(e);
+          app.mouseDotX = pt.dx;
+          app.mouseDotY = pt.dy;
+          app.mouseInCanvas = true;
+
+          if (!app.isDragging) return;
+
+          if (app.dragNodeIdx >= 0 && app.ns === 'TOPOLOGY' && app.sub.TOPOLOGY === 'FORCE') {
+            forceNodes[app.dragNodeIdx].x = clamp(pt.dx / app.dotW, 0.06, 0.94);
+            forceNodes[app.dragNodeIdx].y = clamp(pt.dy / app.dotH, 0.12, 0.90);
+            return;
+          }
+
+          if (app.ns === 'SURFACE3D' || app.ns === 'OVERVIEW' || (app.ns === 'SPECTRAL' && app.sub.SPECTRAL === 'LORENZ')) {
+            const mx = e.clientX - app.dragLastX;
+            const my = e.clientY - app.dragLastY;
+            app.yaw += mx * 0.011;
+            app.pitch = clamp(app.pitch + my * 0.011, -1.25, 1.35);
+            app.autoOrbit = false;
+            app.dragLastX = e.clientX;
+            app.dragLastY = e.clientY;
+          }
+        });
+
+        window.addEventListener('mouseup', function () {
+          app.isDragging = false;
+          app.dragNodeIdx = -1;
+        });
+
+        canvas.addEventListener('mouseleave', function () {
+          app.mouseInCanvas = false;
+        });
+
+        if (window.ResizeObserver) {
+          new ResizeObserver(function () {
+            if (app.gridPreset === 'AUTO') recalibrateGrid();
+          }).observe(document.getElementById('viewportStage'));
+        } else {
+          window.addEventListener('resize', function () {
+            if (app.gridPreset === 'AUTO') recalibrateGrid();
+          });
+        }
+
+        /* =================================================================
+         * 7. MASTER 60FPS ANIMATION & 280MS QUINTIC RESOLVE LOOP
+         * ================================================================= */
+        let lastTime = performance.now();
+
+        function frameLoop(now) {
+          const dt = Math.min(0.064, Math.max(0, (now - lastTime) / 1000));
+          lastTime = now;
+
+          // 280ms Quintic Ease-Out (`1 - (1 - p)^5`) Animate-to-Fill Envelope
+          let velScale = 1.0;
+          if (app.lifecycle === 'THINKING') {
+            app.fillP = 0;
+            velScale = 1.0;
+          } else if (app.lifecycle === 'FILLING') {
+            const p = clamp01((now - app.transStart) / app.resolveMs);
+            app.fillP = 1 - Math.pow(1 - p, 5);
+            velScale = (1 - p) * (1 - p);
+            if (p >= 1) {
+              app.lifecycle = 'STANDBY';
+              app.fillP = 1;
+              velScale = 0;
+              syncChromeUI();
+            }
+          } else if (app.lifecycle === 'STANDBY') {
+            app.fillP = 1;
+            velScale = 0;
+          } else if (app.lifecycle === 'WAKING') {
+            const p = clamp01((now - app.transStart) / 200);
+            const e = p * p * (3 - 2 * p);
+            app.fillP = 1 - e;
+            velScale = e;
+            if (p >= 1) {
+              app.lifecycle = 'THINKING';
+              app.fillP = 0;
+              velScale = 1;
+              syncChromeUI();
+            }
+          }
+
+          const deltaPhase = dt * app.speed * velScale;
+          app.phase += deltaPhase;
+
+          if (app.autoOrbit && !app.isDragging && velScale > 0.001) {
+            app.yaw += deltaPhase * 0.42;
+          }
+
+          if (velScale > 0.01 && (app.ns === 'SPECTRAL' && app.sub.SPECTRAL === 'LORENZ')) {
+            stepLorenzBuffer(Math.max(1, Math.round(app.speed * 2)));
+          }
+
+          clearFrame();
+
+          if (app.ns === 'OVERVIEW') renderOverview();
+          else if (app.ns === 'SURFACE3D') renderSurface3D();
+          else if (app.ns === 'SPECTRAL') renderSpectral();
+          else if (app.ns === 'FINANCE') renderFinance();
+          else if (app.ns === 'TOPOLOGY') renderTopology();
+          else if (app.ns === 'STATS') renderStats();
+
+          if (app.domMode) paintLiveUnicodeDom();
+          else paintHiDPICanvas();
+
+          paintHeaderColon();
+
+          requestAnimationFrame(frameLoop);
+        }
+
+        // Boot Engine
+        recalibrateGrid();
+        syncChromeUI();
+        logStdout('200', `[JAI::TERMINAL] Booted 1:1 Braille Complex Graph Engine (${app.cols}×${app.rows} cells · ${app.dotW}×${app.dotH} sub-pixels)`);
+        logStdout('200', 'Click any tab/chip above or type ::SURFACE3D::LOSS, ::PULSAR, ::LORENZ, ::FINANCE, ::SANKEY, ::FORCE, ::STATS');
+        requestAnimationFrame(frameLoop);
+      })();
+    });
+  </script>
+</body>
+</html>

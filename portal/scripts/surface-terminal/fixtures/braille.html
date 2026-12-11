@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- surface-terminal fixture: --mode braille. DOM text over a <canvas> plot,
+     an <svg>, a data-jai-scene island (custom force topology), a control, and
+     an opaque overlay that must erase the dots it covers. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fixture · braille</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #020617; color: #e2e8f0; font: 14px/20px system-ui, sans-serif; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+  .plot { position: relative; }
+  canvas { display: block; background: #020617; }
+  .badge { position: absolute; right: 0; bottom: 0; width: 96px; height: 40px; background: #1e293b; color: #f8fafc; padding: 10px 8px; z-index: 2; }
+  .island { width: 320px; height: 192px; color: #86efac; }
+  svg { display: block; }
+  button { font: inherit; color: #e2e8f0; background: #0f172a; border: 1px solid #334155; padding: 4px 8px; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <h1>TELEMETRY · BRAILLE FUSION</h1>
+  <div class="row">
+    <div class="plot">
+      <canvas id="c" width="320" height="192"></canvas>
+      <div class="badge">COVERED</div>
+    </div>
+    <div class="island" data-jai-scene='{"type":"force","title":"MESH","nodes":["EDGE","CORE","LEDGER"],"edges":[["EDGE","CORE"],["CORE","LEDGER"]]}'>fallback text never shown</div>
+  </div>
+  <svg width="160" height="64" viewBox="0 0 160 64" aria-label="ring"><circle cx="32" cy="32" r="26" fill="none" stroke="#f472b6" stroke-width="3"/><rect x="80" y="8" width="64" height="48" fill="#f472b6"/></svg>
+  <p>Caption under the plots.</p>
+  <button>Refresh</button>
+  <script>
+    const g = document.getElementById("c").getContext("2d");
+    g.strokeStyle = "#7dd3fc";
+    g.lineWidth = 3;
+    g.beginPath();
+    for (let x = 0; x <= 320; x++) {
+      const y = 96 - Math.sin(x / 24) * 70;
+      x ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+  </script>
+</body>
+</html>

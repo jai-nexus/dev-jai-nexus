@@ -6,6 +6,8 @@
 //   - labels (what each source text became on the canvas): added, removed,
 //     moved, recolored, and the legibility regressions below;
 //   - collisions: runs truncated by a neighboring run.
+// Braille sub-pixel cells (U+2801..U+28FF) count as "dots" changes, never as
+// text, so a moving plot does not read as added/removed text.
 // Legibility regressions: a label newly truncated ("…"), newly hidden
 // (dropped or covered by an overlay), newly below 3:1 contrast, or a new
 // collision. `surface-term diff` exits non-zero on them.
@@ -23,14 +25,16 @@ const HL = {
   removed: { fg: [254, 202, 202], bg: [153, 27, 27] },
   replaced: { fg: [254, 243, 199], bg: [180, 83, 9] },
   line: { fg: [191, 219, 254], bg: [29, 78, 216] },
+  dots: { fg: [204, 251, 241], bg: [15, 118, 110] },
   regression: { fg: [255, 255, 255], bg: [225, 29, 72] },
   style: [126, 34, 206],
 };
 
 function kindOf(ch) {
-  if (ch === " " || ch === "▀" || ch === "" || ch == null) return "blank";
+  if (ch === " " || ch === "▀" || ch === "" || ch === "\u2800" || ch == null) return "blank";
   const cp = ch.codePointAt(0);
   if (cp >= 0x2500 && cp <= 0x257f) return "line";
+  if (cp > 0x2800 && cp <= 0x28ff) return "dots"; // Braille sub-pixels (--mode braille, scenes)
   return "text";
 }
 
@@ -103,9 +107,9 @@ export function diffFrames(a, b, { maxRegions = 12 } = {}) {
   const fb = b.frame;
   const cols = Math.min(fa.cols, fb.cols);
   const rows = Math.min(fa.rows, fb.rows);
-  const CHANGE = ["", "added", "removed", "replaced", "line", "style"];
+  const CHANGE = ["", "added", "removed", "replaced", "line", "style", "dots"];
   const changed = new Uint8Array(fb.cols * fb.rows); // index into CHANGE, on B's grid
-  const cells = { compared: cols * rows, changed: 0, added: 0, removed: 0, replaced: 0, line: 0, style: 0 };
+  const cells = { compared: cols * rows, changed: 0, added: 0, removed: 0, replaced: 0, line: 0, style: 0, dots: 0 };
   const overlay = fb.clone();
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -114,10 +118,13 @@ export function diffFrames(a, b, { maxRegions = 12 } = {}) {
       const ka = kindOf(fa.ch[ia]);
       const kb = kindOf(fb.ch[ib]);
       let k = "";
+      const pa = ka === "blank" || ka === "dots";
+      const pb = kb === "blank" || kb === "dots";
       if (fa.ch[ia] !== fb.ch[ib] && !(ka === "blank" && kb === "blank")) {
-        if (ka === "line" || kb === "line") k = ka === "text" || kb === "text" ? (kb === "text" ? "added" : "removed") : "line";
-        else if (ka === "blank") k = "added";
-        else if (kb === "blank") k = "removed";
+        if (pa && pb) k = "dots"; // sub-pixel change only
+        else if (ka === "line" || kb === "line") k = ka === "text" || kb === "text" ? (kb === "text" ? "added" : "removed") : "line";
+        else if (pa) k = "added";
+        else if (pb) k = "removed";
         else k = "replaced";
       } else {
         const fgShift = kb === "text" || kb === "line" || fb.ch[ib] === "▀" ? dist(fa.fgAt(ia), fb.fgAt(ib)) > COLOR_SHIFT : false;
@@ -222,7 +229,7 @@ export function formatReport(diff, { a = "A", b = "B", failOn = "legibility" } =
   lines.push(`surface diff · ${a} → ${b} · ${diff.size.a.join("x")} → ${diff.size.b.join("x")}`);
   if (diff.size.a.join() !== diff.size.b.join()) lines.push(`  canvas size changed; cells compared on the ${diff.cells.compared}-cell overlap`);
   lines.push(
-    `cells    ${cells.changed}/${cells.compared} changed · +${cells.added} text · -${cells.removed} text · ~${cells.replaced} replaced · ${cells.line} line · ${cells.style} color/attr`,
+    `cells    ${cells.changed}/${cells.compared} changed · +${cells.added} text · -${cells.removed} text · ~${cells.replaced} replaced · ${cells.line} line · ${cells.style} color/attr${cells.dots ? ` · ${cells.dots} dots` : ""}`,
   );
   lines.push(`regions  ${diff.regionCount}${diff.regionCount > diff.regions.length ? ` (largest ${diff.regions.length} shown)` : ""}`);
   for (const rg of diff.regions) {

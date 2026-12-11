@@ -673,8 +673,9 @@ export function rasterize(ir, opts = {}) {
     }
 
     // ---- 5. media placeholders (cells mode; pinned media in hybrid) -------------
+    // (--mode braille draws media as sub-pixel dots instead: mediaGlyphs false)
     for (const box of boxes) {
-      if (box.k !== "media") continue;
+      if (box.k !== "media" || opts.mediaGlyphs === false) continue;
       if (mode !== "cells" && !(domPins && pinned(box.p))) continue;
       const vis = intersect(box.r, clipOf(box.c));
       if (!vis) continue;
@@ -859,12 +860,24 @@ export function rasterize(ir, opts = {}) {
     targets: hitmap.length,
     targetsVisible: hitmap.filter(h => h.vis).length,
   };
+  // DOM ink per cell (text, wide-glyph halves, rules, media placeholders):
+  // what a compositor (lib/braille-fuse.mjs) must not draw over.
+  const ink = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (glyph[i] !== null || lmask[i]) ink[i] = 1;
   return {
     frame,
     meta: { mode, fit, rhythm, scale: Number(scale.toFixed(3)), scroll, maxScroll, pageRows, cols, rows, ordered, stats, notes },
     labels,
     hitmap,
     collisions,
+    // Projection for compositors: page rect (+ pin) -> fractional canvas cells,
+    // and "is cell i covered by an opaque box painted after order o".
+    geom: {
+      ink,
+      project: (r, p) => rectOf(r, p),
+      visible: (r, c) => intersect(r, clipOf(c)),
+      hidden: (i, o, self) => ordered && hidden(i, o, self),
+    },
   };
 }
 
